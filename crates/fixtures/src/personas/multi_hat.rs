@@ -515,11 +515,14 @@ fn evening(
             c.use_(preview_pdf, 1500);
             c.use_(notion_course, 1500);
             if day == 3 {
-                // Unreported backward clock jump, in the middle of a >=20 min Use, far from
-                // any Lock/Sleep/Idle.
-                c.use_(moodle, 700);
+                // Unreported backward clock jump, far from any Lock/Sleep/Idle. The content
+                // changes 200 s before the jump and again right after it, so the 300 s of wall
+                // time recorded twice holds different data each time: only the "earlier
+                // recording wins" rule gives the right answer.
+                c.use_(moodle, 600);
+                c.use_(notion_course, 200);
                 c.clock_jump(-300, false);
-                c.use_(moodle, 700);
+                c.use_(preview_pdf, 700);
                 c.use_(gmail_trap, 60);
             } else {
                 c.use_(moodle, 1200);

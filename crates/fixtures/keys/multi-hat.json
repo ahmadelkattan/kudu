@@ -12,16 +12,16 @@
   "asleep_ms": 273900000,
   "per_app_ms": {
     "com.anthropic.claudefordesktop": 270000,
-    "com.apple.preview": 24360000,
-    "com.google.chrome": 130172000,
+    "com.apple.preview": 24660000,
+    "com.google.chrome": 129672000,
     "com.microsoft.vscode": 16785000,
     "com.tinyspeck.slackmacgap": 13638000,
     "com.todesktop.230313mt3d5gwdi": 21600000,
-    "notion.id": 8100000,
+    "notion.id": 8300000,
     "us.zoom.xos": 13455000
   },
   "per_doc_ms": {
-    "/Users/maya/Uni/Algorithms/Lecture07.pdf": 24300000,
+    "/Users/maya/Uni/Algorithms/Lecture07.pdf": 24600000,
     "/Users/maya/Uni/Algorithms/Statement.pdf": 20000,
     "/Users/maya/Uni/Algorithms/contract ([email]).pdf": 40000,
     "/Users/maya/code/sidequest/README.md": 16785000,
@@ -35,8 +35,8 @@
     "https://docs.google.com/spreadsheets/d/1XyZBudget/edit": 17863000,
     "https://github.com/mayadev/sidequest/pull/42": 3600000,
     "https://mail.google.com/mail/u/0/": 60000,
-    "https://moodle.example-uni.edu/course/view.php": 2300000,
-    "https://www.notion.so/Algorithms-Lecture-Notes-99aa1": 8100000
+    "https://moodle.example-uni.edu/course/view.php": 1800000,
+    "https://www.notion.so/Algorithms-Lecture-Notes-99aa1": 8300000
   },
   "per_domain_ms": {
     "app.example.com": 25000,
@@ -44,10 +44,10 @@
     "docs.google.com": 113509000,
     "github.com": 3600000,
     "mail.google.com": 60000,
-    "moodle.example-uni.edu": 2300000,
-    "notion.so": 8100000
+    "moodle.example-uni.edu": 1800000,
+    "notion.so": 8300000
   },
-  "switches": 277,
+  "switches": 280,
   "switches_by_hour": [
     [
       0,
@@ -149,7 +149,7 @@
       3,
       0,
       1,
-      3,
+      6,
       0,
       0
     ],
@@ -682,14 +682,14 @@
     {
       "doc": "https://moodle.example-uni.edu/course/view.php",
       "start_ms": 1791483600000,
-      "end_ms": 1791484700000,
-      "focus_ms": 1100000
+      "end_ms": 1791484200000,
+      "focus_ms": 600000
     },
     {
       "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
-      "start_ms": 1791485060000,
+      "start_ms": 1791485160000,
       "end_ms": 1791491100000,
-      "focus_ms": 6040000
+      "focus_ms": 5940000
     },
     {
       "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
