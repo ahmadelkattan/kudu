@@ -26,7 +26,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 windows-native-keyring-store = "1"
 
 [dev-dependencies]
-# solo-fixtures.workspace = true  # re-enabled once the fixtures crate lands
+solo-fixtures.workspace = true
 tempfile = "3"
 # Used only by tests, to decrypt SQLCipher pages independently and look at the bytes on disk.
 aes = "0.9"

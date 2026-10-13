@@ -1,0 +1,797 @@
+{
+  "persona": "multi-hat",
+  "seed": 20261013,
+  "host": "fixture-multi-hat",
+  "from_ms": 1791147600000,
+  "to_ms": 1791752400000,
+  "tz_offset_min": 180,
+  "active_ms": 228550000,
+  "excluded_ms": 170000,
+  "idle_ms": 8215000,
+  "locked_ms": 47935000,
+  "asleep_ms": 273900000,
+  "per_app_ms": {
+    "com.anthropic.claudefordesktop": 270000,
+    "com.apple.preview": 24360000,
+    "com.google.chrome": 130172000,
+    "com.microsoft.vscode": 16785000,
+    "com.tinyspeck.slackmacgap": 13638000,
+    "com.todesktop.230313mt3d5gwdi": 21600000,
+    "notion.id": 8100000,
+    "us.zoom.xos": 13455000
+  },
+  "per_doc_ms": {
+    "/Users/maya/Uni/Algorithms/Lecture07.pdf": 24300000,
+    "/Users/maya/Uni/Algorithms/Statement.pdf": 20000,
+    "/Users/maya/Uni/Algorithms/contract ([email]).pdf": 40000,
+    "/Users/maya/code/sidequest/README.md": 16785000,
+    "/Users/maya/code/sidequest/src/app.rs": 21600000,
+    "https://app.example.com/reset": 25000,
+    "https://chatgpt.com/c/job-q4-planning": 5278000,
+    "https://chatgpt.com/c/side-evening": 1800000,
+    "https://chatgpt.com/c/side-wed-a": 1800000,
+    "https://chatgpt.com/c/sun-review": 1800000,
+    "https://docs.google.com/document/d/1AbCJobNotes/edit": 95646000,
+    "https://docs.google.com/spreadsheets/d/1XyZBudget/edit": 17863000,
+    "https://github.com/mayadev/sidequest/pull/42": 3600000,
+    "https://mail.google.com/mail/u/0/": 60000,
+    "https://moodle.example-uni.edu/course/view.php": 2300000,
+    "https://www.notion.so/Algorithms-Lecture-Notes-99aa1": 8100000
+  },
+  "per_domain_ms": {
+    "app.example.com": 25000,
+    "chatgpt.com": 10678000,
+    "docs.google.com": 113509000,
+    "github.com": 3600000,
+    "mail.google.com": 60000,
+    "moodle.example-uni.edu": 2300000,
+    "notion.so": 8100000
+  },
+  "switches": 277,
+  "switches_by_hour": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      3,
+      12,
+      4,
+      4,
+      6,
+      6,
+      6,
+      6,
+      0,
+      2,
+      2,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      9,
+      1,
+      10,
+      4,
+      4,
+      2,
+      10,
+      2,
+      5,
+      0,
+      1,
+      3,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      7,
+      1,
+      8,
+      2,
+      6,
+      7,
+      6,
+      4,
+      2,
+      0,
+      2,
+      1,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5,
+      3,
+      10,
+      4,
+      4,
+      6,
+      10,
+      6,
+      3,
+      0,
+      1,
+      3,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      11,
+      7,
+      4,
+      0,
+      6,
+      4,
+      6,
+      13,
+      5,
+      0,
+      2,
+      4,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "active_by_hour": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1200000,
+      3600000,
+      3600000,
+      3600000,
+      1800000,
+      2700000,
+      3330000,
+      3600000,
+      3600000,
+      1800000,
+      0,
+      1800000,
+      3300000,
+      3600000,
+      1800000,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1200000,
+      3600000,
+      3600000,
+      3600000,
+      1800000,
+      2700000,
+      3271000,
+      3600000,
+      3600000,
+      1830000,
+      0,
+      1800000,
+      3600000,
+      3600000,
+      1800000,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1200000,
+      3600000,
+      3600000,
+      3600000,
+      1800000,
+      2700000,
+      2991000,
+      3600000,
+      3600000,
+      1800000,
+      0,
+      1800000,
+      2790000,
+      510000,
+      3600000,
+      1800000
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1200000,
+      3600000,
+      3600000,
+      3600000,
+      1800000,
+      2700000,
+      3250000,
+      3600000,
+      3600000,
+      1835000,
+      0,
+      1800000,
+      3600000,
+      3600000,
+      1500000
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1500000,
+      3600000,
+      3600000,
+      3600000,
+      1500000,
+      3000000,
+      3243000,
+      3600000,
+      3600000,
+      1500000,
+      0,
+      2100000,
+      3300000,
+      3600000,
+      1500000
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1500000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3300000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1500000,
+      3600000,
+      600000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "active_by_day": {
+    "2026-10-05": 39330000,
+    "2026-10-06": 39601000,
+    "2026-10-07": 38991000,
+    "2026-10-08": 39285000,
+    "2026-10-09": 39243000,
+    "2026-10-10": 26400000,
+    "2026-10-11": 5700000
+  },
+  "after_hours_ms": 104465000,
+  "focus_blocks": [
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791180000000,
+      "end_ms": 1791183251000,
+      "focus_ms": 2985000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791186387000,
+      "end_ms": 1791192600000,
+      "focus_ms": 5589000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791195300000,
+      "end_ms": 1791197302000,
+      "focus_ms": 1862000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791197376000,
+      "end_ms": 1791199304000,
+      "focus_ms": 1780000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791199574000,
+      "end_ms": 1791201085000,
+      "focus_ms": 1388000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791201259000,
+      "end_ms": 1791210600000,
+      "focus_ms": 8660000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791217800000,
+      "end_ms": 1791220590000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791220890000,
+      "end_ms": 1791221790000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://chatgpt.com/c/side-evening",
+      "start_ms": 1791221790000,
+      "end_ms": 1791222690000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/README.md",
+      "start_ms": 1791222690000,
+      "end_ms": 1791228600000,
+      "focus_ms": 5910000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791266400000,
+      "end_ms": 1791268197000,
+      "focus_ms": 1675000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791268406000,
+      "end_ms": 1791269615000,
+      "focus_ms": 1120000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791272725000,
+      "end_ms": 1791279000000,
+      "focus_ms": 5787000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791281700000,
+      "end_ms": 1791283619000,
+      "focus_ms": 1800000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791283739000,
+      "end_ms": 1791284639000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791284684000,
+      "end_ms": 1791286577000,
+      "focus_ms": 1801000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791286906000,
+      "end_ms": 1791288943000,
+      "focus_ms": 1921000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791288978000,
+      "end_ms": 1791297000000,
+      "focus_ms": 7431000
+    },
+    {
+      "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
+      "start_ms": 1791304200000,
+      "end_ms": 1791305700000,
+      "focus_ms": 1500000
+    },
+    {
+      "doc": "https://www.notion.so/Algorithms-Lecture-Notes-99aa1",
+      "start_ms": 1791305700000,
+      "end_ms": 1791307200000,
+      "focus_ms": 1500000
+    },
+    {
+      "doc": "https://moodle.example-uni.edu/course/view.php",
+      "start_ms": 1791307200000,
+      "end_ms": 1791308400000,
+      "focus_ms": 1200000
+    },
+    {
+      "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
+      "start_ms": 1791308700000,
+      "end_ms": 1791315000000,
+      "focus_ms": 6300000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791352800000,
+      "end_ms": 1791355447000,
+      "focus_ms": 2466000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791357922000,
+      "end_ms": 1791359137000,
+      "focus_ms": 1159000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791359282000,
+      "end_ms": 1791365400000,
+      "focus_ms": 5624000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791368100000,
+      "end_ms": 1791370074000,
+      "focus_ms": 1816000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791370146000,
+      "end_ms": 1791372225000,
+      "focus_ms": 1901000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791372864000,
+      "end_ms": 1791374471000,
+      "focus_ms": 1500000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791374513000,
+      "end_ms": 1791383400000,
+      "focus_ms": 8205000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791390600000,
+      "end_ms": 1791393390000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791393690000,
+      "end_ms": 1791394590000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://chatgpt.com/c/side-wed-a",
+      "start_ms": 1791394590000,
+      "end_ms": 1791395490000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://chatgpt.com/c/side-wed-a",
+      "start_ms": 1791399090000,
+      "end_ms": 1791399990000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/README.md",
+      "start_ms": 1791399990000,
+      "end_ms": 1791405000000,
+      "focus_ms": 5010000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791442800000,
+      "end_ms": 1791445711000,
+      "focus_ms": 2695000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791448367000,
+      "end_ms": 1791455400000,
+      "focus_ms": 6332000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791458100000,
+      "end_ms": 1791460066000,
+      "focus_ms": 1819000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791460118000,
+      "end_ms": 1791461959000,
+      "focus_ms": 1742000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791462309000,
+      "end_ms": 1791463897000,
+      "focus_ms": 1455000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791463970000,
+      "end_ms": 1791473400000,
+      "focus_ms": 8641000
+    },
+    {
+      "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
+      "start_ms": 1791480600000,
+      "end_ms": 1791482100000,
+      "focus_ms": 1500000
+    },
+    {
+      "doc": "https://www.notion.so/Algorithms-Lecture-Notes-99aa1",
+      "start_ms": 1791482100000,
+      "end_ms": 1791483600000,
+      "focus_ms": 1500000
+    },
+    {
+      "doc": "https://moodle.example-uni.edu/course/view.php",
+      "start_ms": 1791483600000,
+      "end_ms": 1791484700000,
+      "focus_ms": 1100000
+    },
+    {
+      "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
+      "start_ms": 1791485060000,
+      "end_ms": 1791491100000,
+      "focus_ms": 6040000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791528900000,
+      "end_ms": 1791532145000,
+      "focus_ms": 3015000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791534223000,
+      "end_ms": 1791541500000,
+      "focus_ms": 6793000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791544200000,
+      "end_ms": 1791546101000,
+      "focus_ms": 1792000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791546132000,
+      "end_ms": 1791547771000,
+      "focus_ms": 1548000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/1XyZBudget/edit",
+      "start_ms": 1791548128000,
+      "end_ms": 1791549833000,
+      "focus_ms": 1610000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/1AbCJobNotes/edit",
+      "start_ms": 1791550083000,
+      "end_ms": 1791559500000,
+      "focus_ms": 8697000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791566700000,
+      "end_ms": 1791569490000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791569790000,
+      "end_ms": 1791570690000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://chatgpt.com/c/side-evening",
+      "start_ms": 1791570690000,
+      "end_ms": 1791571590000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/README.md",
+      "start_ms": 1791571635000,
+      "end_ms": 1791577500000,
+      "focus_ms": 5865000
+    },
+    {
+      "doc": "https://github.com/mayadev/sidequest/pull/42",
+      "start_ms": 1791615300000,
+      "end_ms": 1791618900000,
+      "focus_ms": 3600000
+    },
+    {
+      "doc": "/Users/maya/code/sidequest/src/app.rs",
+      "start_ms": 1791618900000,
+      "end_ms": 1791629700000,
+      "focus_ms": 10800000
+    },
+    {
+      "doc": "https://www.notion.so/Algorithms-Lecture-Notes-99aa1",
+      "start_ms": 1791629700000,
+      "end_ms": 1791631500000,
+      "focus_ms": 1800000
+    },
+    {
+      "doc": "/Users/maya/Uni/Algorithms/Lecture07.pdf",
+      "start_ms": 1791631540000,
+      "end_ms": 1791640500000,
+      "focus_ms": 8960000
+    },
+    {
+      "doc": "https://www.notion.so/Algorithms-Lecture-Notes-99aa1",
+      "start_ms": 1791701700000,
+      "end_ms": 1791704400000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "https://chatgpt.com/c/sun-review",
+      "start_ms": 1791704400000,
+      "end_ms": 1791706200000,
+      "focus_ms": 1800000
+    }
+  ],
+  "longest_focus": {
+    "doc": "/Users/maya/code/sidequest/src/app.rs",
+    "start_ms": 1791618900000,
+    "end_ms": 1791629700000,
+    "focus_ms": 10800000
+  }
+}

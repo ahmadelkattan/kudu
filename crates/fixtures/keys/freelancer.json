@@ -1,0 +1,714 @@
+{
+  "persona": "freelancer",
+  "seed": 20261013,
+  "host": "fixture-freelancer",
+  "from_ms": 1791154800000,
+  "to_ms": 1791759600000,
+  "tz_offset_min": 60,
+  "active_ms": 215453000,
+  "excluded_ms": 100000,
+  "idle_ms": 4747000,
+  "locked_ms": 12000000,
+  "asleep_ms": 354300000,
+  "per_app_ms": {
+    "com.apple.mail": 7091000,
+    "com.figma.desktop": 6000000,
+    "com.google.chrome": 135567000,
+    "com.microsoft.word": 66695000
+  },
+  "per_doc_ms": {
+    "/Users/sam/Clients/Globex/Contract_Draft.docx": 66640000,
+    "/Users/sam/Clients/Globex/Invoice.docx": 20000,
+    "/Users/sam/Clients/Globex/SSN_[number]_backup.docx": 35000,
+    "https://acme-corp.example.com/projects/42": 6300000,
+    "https://app.example.com/reset": 25000,
+    "https://docs.google.com/document/d/acme-proposal-77/edit": 54240000,
+    "https://docs.google.com/spreadsheets/d/invoices-2026/edit": 15547000,
+    "https://globex.example.org/portal/invoices": 4500000,
+    "https://mail.google.com/mail/u/0/": 55000,
+    "https://www.notion.so/globex-project-plan-55bb": 54900000
+  },
+  "per_domain_ms": {
+    "acme-corp.example.com": 6300000,
+    "app.example.com": 25000,
+    "docs.google.com": 69787000,
+    "globex.example.org": 4500000,
+    "mail.google.com": 55000,
+    "notion.so": 54900000
+  },
+  "switches": 55,
+  "switches_by_hour": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      0,
+      3,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      0,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      0,
+      3,
+      3,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      0,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      3,
+      0,
+      0,
+      0,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "active_by_hour": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3201000,
+      3600000,
+      3600000,
+      3600000,
+      1200000,
+      3240000,
+      3600000,
+      3600000,
+      3600000,
+      1800000,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3142000,
+      3600000,
+      3600000,
+      3600000,
+      1200000,
+      3240000,
+      3600000,
+      3600000,
+      3600000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3196000,
+      3600000,
+      3600000,
+      3600000,
+      1200000,
+      3240000,
+      3600000,
+      3600000,
+      3600000,
+      2700000,
+      900000,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3203000,
+      3600000,
+      3600000,
+      3600000,
+      1200000,
+      3240000,
+      3600000,
+      3600000,
+      3600000,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3122000,
+      3600000,
+      3600000,
+      3600000,
+      1200000,
+      3240000,
+      3600000,
+      3600000,
+      3600000,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3154000,
+      3600000,
+      0,
+      0,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3235000,
+      3600000,
+      0,
+      0,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      3600000,
+      0,
+      0,
+      0
+    ]
+  ],
+  "active_by_day": {
+    "2026-10-05": 31041000,
+    "2026-10-06": 29182000,
+    "2026-10-07": 32836000,
+    "2026-10-08": 29243000,
+    "2026-10-09": 29162000,
+    "2026-10-10": 31954000,
+    "2026-10-11": 32035000
+  },
+  "after_hours_ms": 86128000,
+  "focus_blocks": [
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791188383000,
+      "end_ms": 1791191443000,
+      "focus_ms": 3000000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791191443000,
+      "end_ms": 1791192343000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791193568000,
+      "end_ms": 1791201600000,
+      "focus_ms": 8032000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791204000000,
+      "end_ms": 1791206770000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791207130000,
+      "end_ms": 1791208030000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://globex.example.org/portal/invoices",
+      "start_ms": 1791208030000,
+      "end_ms": 1791208930000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791208930000,
+      "end_ms": 1791209830000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791209830000,
+      "end_ms": 1791219600000,
+      "focus_ms": 9770000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/invoices-2026/edit",
+      "start_ms": 1791219600000,
+      "end_ms": 1791221400000,
+      "focus_ms": 1800000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791275065000,
+      "end_ms": 1791278125000,
+      "focus_ms": 3000000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791278125000,
+      "end_ms": 1791279025000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791280275000,
+      "end_ms": 1791288000000,
+      "focus_ms": 7725000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791290400000,
+      "end_ms": 1791293170000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791293530000,
+      "end_ms": 1791294430000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://globex.example.org/portal/invoices",
+      "start_ms": 1791294430000,
+      "end_ms": 1791295330000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791295375000,
+      "end_ms": 1791296275000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791296275000,
+      "end_ms": 1791306000000,
+      "focus_ms": 9725000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791361353000,
+      "end_ms": 1791364413000,
+      "focus_ms": 3000000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791364413000,
+      "end_ms": 1791365313000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791366563000,
+      "end_ms": 1791374400000,
+      "focus_ms": 7837000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791376800000,
+      "end_ms": 1791379570000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791379930000,
+      "end_ms": 1791380830000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://globex.example.org/portal/invoices",
+      "start_ms": 1791380830000,
+      "end_ms": 1791381730000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791381760000,
+      "end_ms": 1791382660000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791382660000,
+      "end_ms": 1791392400000,
+      "focus_ms": 9740000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/invoices-2026/edit",
+      "start_ms": 1791392400000,
+      "end_ms": 1791394200000,
+      "focus_ms": 1800000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791394200000,
+      "end_ms": 1791395100000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791398700000,
+      "end_ms": 1791399600000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791451387000,
+      "end_ms": 1791454447000,
+      "focus_ms": 3000000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791454447000,
+      "end_ms": 1791455347000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791456597000,
+      "end_ms": 1791464400000,
+      "focus_ms": 7803000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791466800000,
+      "end_ms": 1791469570000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791469930000,
+      "end_ms": 1791470830000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://globex.example.org/portal/invoices",
+      "start_ms": 1791470830000,
+      "end_ms": 1791471730000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791471805000,
+      "end_ms": 1791472705000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791472705000,
+      "end_ms": 1791482400000,
+      "focus_ms": 9695000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791537747000,
+      "end_ms": 1791540807000,
+      "focus_ms": 3000000
+    },
+    {
+      "doc": "https://acme-corp.example.com/projects/42",
+      "start_ms": 1791540807000,
+      "end_ms": 1791541707000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://docs.google.com/document/d/acme-proposal-77/edit",
+      "start_ms": 1791542957000,
+      "end_ms": 1791550800000,
+      "focus_ms": 7843000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791553200000,
+      "end_ms": 1791555970000,
+      "focus_ms": 2700000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791556330000,
+      "end_ms": 1791557230000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://globex.example.org/portal/invoices",
+      "start_ms": 1791557230000,
+      "end_ms": 1791558130000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791558190000,
+      "end_ms": 1791559090000,
+      "focus_ms": 900000
+    },
+    {
+      "doc": "/Users/sam/Clients/Globex/Contract_Draft.docx",
+      "start_ms": 1791559090000,
+      "end_ms": 1791568800000,
+      "focus_ms": 9710000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/invoices-2026/edit",
+      "start_ms": 1791624016000,
+      "end_ms": 1791630000000,
+      "focus_ms": 5984000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791637200000,
+      "end_ms": 1791662400000,
+      "focus_ms": 25200000
+    },
+    {
+      "doc": "https://docs.google.com/spreadsheets/d/invoices-2026/edit",
+      "start_ms": 1791710437000,
+      "end_ms": 1791716400000,
+      "focus_ms": 5963000
+    },
+    {
+      "doc": "https://www.notion.so/globex-project-plan-55bb",
+      "start_ms": 1791723600000,
+      "end_ms": 1791748800000,
+      "focus_ms": 25200000
+    }
+  ],
+  "longest_focus": {
+    "doc": "https://www.notion.so/globex-project-plan-55bb",
+    "start_ms": 1791637200000,
+    "end_ms": 1791662400000,
+    "focus_ms": 25200000
+  }
+}

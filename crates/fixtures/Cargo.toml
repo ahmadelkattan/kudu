@@ -1,0 +1,15 @@
+[package]
+name = "solo-fixtures"
+description = "Deterministic synthetic persona weeks with independently computed answer keys and planted privacy traps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Deliberately does NOT depend on solo-core: the answer keys must not be able to call the
+# metric code they check.
+[dependencies]
+solo-capture.workspace = true
+serde.workspace = true
+serde_json.workspace = true
