@@ -264,6 +264,28 @@ impl Store {
         &self.path
     }
 
+    /// Pages this connection has written (to the WAL) since it opened: the store's real write
+    /// volume, before the OS page cache hides it.
+    pub fn pages_written(&self) -> i64 {
+        let (mut current, mut highwater) = (0i32, 0i32);
+        // SAFETY: the handle is valid for as long as `self.conn` lives, and
+        // `sqlite3_db_status` only reads a counter into the two out-parameters.
+        let rc = unsafe {
+            rusqlite::ffi::sqlite3_db_status(
+                self.conn.handle(),
+                rusqlite::ffi::SQLITE_DBSTATUS_CACHE_WRITE,
+                &mut current,
+                &mut highwater,
+                0,
+            )
+        };
+        if rc == rusqlite::ffi::SQLITE_OK {
+            current as i64
+        } else {
+            0
+        }
+    }
+
     /// Checks every page's HMAC and SQLite's own structure.
     pub fn integrity_check(&self) -> Result<()> {
         let ok: String = self
