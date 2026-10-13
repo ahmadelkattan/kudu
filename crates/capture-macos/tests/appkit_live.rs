@@ -207,6 +207,25 @@ mod live {
         fn reads(&self) -> u64 {
             self.status.lock().unwrap().window_reads
         }
+
+        /// Steps until the latest window event satisfies `ok`, keeping this process in front,
+        /// for up to `secs`. Fails with what was frontmost, which is the usual culprit.
+        fn until(&mut self, what: &str, secs: f64, ok: impl Fn(&EventData) -> bool) -> EventData {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+            loop {
+                self.front();
+                self.step(0.5);
+                let w = self.last_window();
+                if ok(&w) {
+                    return w;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{what}: the last window event is {w:?}; frontmost {:?}",
+                    sys::frontmost()
+                );
+            }
+        }
     }
 
     fn window_fields(d: &EventData) -> (String, Option<String>, bool, bool) {
@@ -283,13 +302,10 @@ mod live {
 
         // 1. A new document: untitled, not edited.
         let (doc, wc) = h.new_doc();
-        h.step(1.5);
-        assert_eq!(
-            sys::frontmost().map(|a| a.app_id).as_deref(),
-            Some(own.as_str()),
-            "the test process must be frontmost"
-        );
-        let (title, path, edited, untitled) = window_fields(&h.last_window());
+        let w = h.until("a new document", 6.0, |w| {
+            matches!(w, EventData::Window { untitled: true, .. })
+        });
+        let (title, path, edited, untitled) = window_fields(&w);
         assert_eq!(
             title, untitled_name,
             "AppKit's own untitled name, in the system's language"
@@ -301,8 +317,10 @@ mod live {
 
         // 2. Typing: edited (the close button's AXEdited), still untitled.
         doc.updateChangeCount(NSDocumentChangeType::ChangeDone);
-        h.step(1.5);
-        let (_, path, edited, untitled) = window_fields(&h.last_window());
+        let w = h.until("after typing", 6.0, |w| {
+            matches!(w, EventData::Window { edited: true, .. })
+        });
+        let (_, path, edited, untitled) = window_fields(&w);
         assert!(edited && untitled && path.is_none(), "after typing");
 
         // 3. Saved to a path whose name holds an email and a card number: the path lands,
@@ -314,8 +332,17 @@ mod live {
         let url = NSURL::fileURLWithPath(&NSString::from_str(file.to_str().unwrap()));
         doc.setFileURL(Some(&url));
         doc.updateChangeCount(NSDocumentChangeType::ChangeCleared);
-        h.step(1.5);
-        let (title, path, edited, untitled) = window_fields(&h.last_window());
+        let w = h.until("after saving", 6.0, |w| {
+            matches!(
+                w,
+                EventData::Window {
+                    doc: Some(_),
+                    edited: false,
+                    ..
+                }
+            )
+        });
+        let (title, path, edited, untitled) = window_fields(&w);
         let expected = dir.path().join("report [email] [number].txt");
         assert_eq!(
             path.as_deref(),
@@ -327,14 +354,27 @@ mod live {
 
         // 4. Typing again: edited, with its path.
         doc.updateChangeCount(NSDocumentChangeType::ChangeDone);
-        h.step(1.5);
-        let (_, path, edited, _) = window_fields(&h.last_window());
+        let w = h.until("typing after saving", 6.0, |w| {
+            matches!(
+                w,
+                EventData::Window {
+                    doc: Some(_),
+                    edited: true,
+                    ..
+                }
+            )
+        });
+        let (_, path, edited, _) = window_fields(&w);
         assert!(edited && path.is_some(), "typing after saving");
 
         // 5. Closed without saving: no window any more.
         h.close(doc, wc);
-        h.step(1.5);
-        let (title, path, _, _) = window_fields(&h.last_window());
+        let w = h.until(
+            "after closing",
+            6.0,
+            |w| matches!(w, EventData::Window { doc: None, title, .. } if title.is_empty()),
+        );
+        let (title, path, _, _) = window_fields(&w);
         assert!(
             title.is_empty() && path.is_none(),
             "after closing: {title:?} {path:?}"

@@ -218,8 +218,20 @@ fn e2e_3_excluded_app_keychain_access() {
     let probe = ProbeLog::start(&d.paths);
     mac::activate(TEXTEDIT);
     sleep(2000);
-    assert!(mac::activate(KEYCHAIN), "activate Keychain Access");
-    assert!(mac::wait_front(KEYCHAIN, Duration::from_secs(3)));
+    // An app with no window open can take a moment to come forward; ask a few times.
+    let mut front = false;
+    for _ in 0..5 {
+        mac::activate(KEYCHAIN);
+        if mac::wait_front(KEYCHAIN, Duration::from_secs(2)) {
+            front = true;
+            break;
+        }
+    }
+    assert!(
+        front,
+        "Keychain Access never came to the front (frontmost: {:?})",
+        mac::frontmost()
+    );
     sleep(6000);
     let st = d.status();
     drop(_front);

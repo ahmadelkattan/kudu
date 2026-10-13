@@ -35,6 +35,14 @@ for b in ["com.apple.TextEdit", "com.apple.Preview"]:
     print(f"  Automation of {b}: {names.get(r, r)}")
 PY
 
+# These tests take the focus and switch apps: never while someone is using the Mac.
+idle=$(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}')
+if [ "${SOLO_E2E_FORCE:-}" != 1 ] && [ "${idle:-0}" -lt 60 ]; then
+    echo "someone used the keyboard or mouse ${idle} s ago; these tests switch apps and take the"
+    echo "focus. Run them when the Mac is free (or set SOLO_E2E_FORCE=1)."
+    exit 2
+fi
+
 echo "== build"
 cargo build -q -p solo-cli || exit 1
 BUNDLE_DIR=$(mktemp -d /tmp/solo-e2e-bundle.XXXX)
@@ -52,5 +60,5 @@ echo "== end-to-end tests"
 cargo test -q -p solo-e2e --test macos -- --ignored --test-threads=1 --nocapture $FILTER 2>&1 | tee "$BUNDLE_DIR/e2e.log"
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 echo "== skipped (permission missing):"
-grep '^SKIPPED' "$BUNDLE_DIR/e2e.log" || echo "  none"
+grep -o 'SKIPPED: .*' "$BUNDLE_DIR/e2e.log" || echo "  none"
 exit $status

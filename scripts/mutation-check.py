@@ -165,6 +165,121 @@ MUTATIONS = [
         [("let inside = if cfg.working_hours.weekdays[l.weekday as usize] {", "let inside = if true {")],
         ["-p", "solo-core", "--test", "replay"],
     ),
+    # ---- I2: Mac capture and the daemon ----
+    (
+        "privacy: browser windows keep their page",
+        "crates/core/src/privacy/mod.rs",
+        [("                if is_browser(&app_id) {", "                if false {")],
+        ["-p", "solo-core", "--test", "privacy", "browser_windows_fail_closed"],
+    ),
+    (
+        "watcher: reads browser and excluded-app windows",
+        "crates/capture-macos/src/core.rs",
+        [("        let obs = if (self.cfg.skip_window)(&app.app_id) {", "        let obs = if false {")],
+        ["-p", "solo-capture-macos", "--lib", "core::"],
+    ),
+    (
+        "watcher: sends app and window heartbeats while locked",
+        "crates/capture-macos/src/core.rs",
+        [("        if !self.recording() {\n            return;\n        }\n        if self.app.is_some() {", "        if self.app.is_some() {")],
+        ["-p", "solo-capture-macos", "--lib", "core::"],
+    ),
+    (
+        "watcher: ignores the lock state at start",
+        "crates/capture-macos/src/core.rs",
+        [("        if os.screen_locked() == Some(true) {", "        if false {")],
+        ["-p", "solo-capture-macos", "--lib", "core::"],
+    ),
+    (
+        "afk: idle not back-dated to the last input",
+        "crates/capture-macos/src/afk.rs",
+        [("        let at = self.evidence.max(self.floor).min(now);", "        let at = now;")],
+        ["-p", "solo-capture-macos", "--lib", "afk::"],
+    ),
+    (
+        "afk: no bridging (pauses split, late idle leaves a gap)",
+        "crates/capture-macos/src/afk.rs",
+        [("        while to - t > self.step_ms {", "        while false {")],
+        ["-p", "solo-capture-macos", "--lib", "afk::"],
+    ),
+    (
+        "assertions: keep-awake tools count as watching",
+        "crates/capture-macos/src/assertions.rs",
+        [("            && !KEEP_AWAKE_TOOLS.contains(&name.as_str())\n", "")],
+        ["-p", "solo-capture-macos", "--lib", "assertions::"],
+    ),
+    (
+        "doc: edited ignores the close button",
+        "crates/capture-macos/src/doc.rs",
+        [("    if snap.close_button_edited == Some(true) {", "    if false {")],
+        ["-p", "solo-capture-macos", "--lib", "doc::"],
+    ),
+    (
+        "doc: untitled ignores AXDocument",
+        "crates/capture-macos/src/doc.rs",
+        [("    if has_document {\n        return false;\n    }\n", "")],
+        ["-p", "solo-capture-macos", "--lib", "doc::"],
+    ),
+    (
+        "clock: jumps not detected",
+        "crates/capture-macos/src/clock.rs",
+        [("        (delta.abs() >= self.threshold_ms).then_some(delta)", "        (delta.abs() >= self.threshold_ms).then_some(delta).filter(|_| false)")],
+        ["-p", "solo-capture-macos", "--lib", "clock::"],
+    ),
+    (
+        "socket: any user may connect",
+        "crates/daemon/src/server.rs",
+        [("    peer_uid == own_uid\n", "    let _ = (peer_uid, own_uid);\n    true\n")],
+        ["-p", "solo-daemon", "--lib", "server::"],
+    ),
+    (
+        "socket: readable by everyone",
+        "crates/daemon/src/server.rs",
+        [("std::fs::Permissions::from_mode(0o600)", "std::fs::Permissions::from_mode(0o666)")],
+        ["-p", "solo-daemon", "--test", "ipc", "private"],
+    ),
+    (
+        "socket: data directory not private",
+        "crates/daemon/src/paths.rs",
+        [("std::fs::Permissions::from_mode(0o700)", "std::fs::Permissions::from_mode(0o755)")],
+        ["-p", "solo-daemon", "--test", "ipc", "private"],
+    ),
+    (
+        "lock: a second daemon may open the store",
+        "crates/daemon/src/lock.rs",
+        [("        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };", "        let rc = 0;")],
+        ["-p", "solo-daemon", "--test", "ipc", "second_daemon"],
+    ),
+    (
+        "daemon: no flush every 5 s",
+        "crates/daemon/src/service.rs",
+        [("        if now - self.last_flush >= self.cfg.flush_every_ms {", "        if false {")],
+        ["-p", "solo-daemon", "--lib", "service::"],
+    ),
+    (
+        "daemon: lock doesn't flush at once",
+        "crates/daemon/src/service.rs",
+        [('                    SystemTransition::Lock => ("lock", true),', '                    SystemTransition::Lock => ("lock", false),')],
+        ["-p", "solo-daemon", "--lib", "service::"],
+    ),
+    (
+        "daemon: reads don't flush first",
+        "crates/daemon/src/service.rs",
+        [("        if req.reads_data() {", "        if false {")],
+        ["-p", "solo-daemon", "--lib", "service::"],
+    ),
+    (
+        "daemon: stopping loses the batch",
+        "crates/daemon/src/service.rs",
+        [("                self.flush(now_ms());\n                if let Some(rec) = self.rec.take() {", "                if let Some(rec) = self.rec.take().filter(|_| false) {")],
+        ["-p", "solo-daemon", "--test", "ipc", "stopping_flushes"],
+    ),
+    (
+        "login item: not kept alive",
+        "crates/daemon/src/launchd.rs",
+        [("    <key>KeepAlive</key>\n    <true/>\n    <key>LimitLoadToSessionType</key>", "    <key>KeepAlive</key>\n    <false/>\n    <key>LimitLoadToSessionType</key>")],
+        ["-p", "solo-daemon", "--lib", "launchd::"],
+    ),
 ]
 
 

@@ -73,6 +73,26 @@ So: identical data within the pulse window extends the event; changed data close
 event at the moment of the change and starts a new one; a gap longer than the pulse closes the
 event at its last heartbeat, never across the gap.
 
+### How the macOS watcher stamps afk heartbeats (I2)
+
+Idle starts after 5 minutes without input and is back-dated to the last input, but a heartbeat
+can't move an event's end backwards (that reads as a clock jump). So the watcher stamps `afk`
+heartbeats with what it knows, never with "now" alone:
+
+- while active, the event extends to the last input only (or to now while an app holds a
+  display-sleep assertion: a call or a video); during a pause it stops growing;
+- when input resumes before the timeout, the pause was active time: the watcher sends
+  heartbeats 4 s apart (under the pulse) from the event's end to the new input, so the event
+  covers the pause without a gap;
+- when the timeout passes, idle starts at the last input: an `idle` heartbeat there (a change),
+  then heartbeats 4 s apart up to now.
+
+Every afk timestamp it sends is at or after the previous one. Unlocking counts as activity;
+after an unlock, a wake or a start nothing is stamped before that instant.
+
+Bucket watcher names on macOS: `solo-mac-app`, `solo-mac-window`, `solo-mac-afk`,
+`solo-mac-system`.
+
 ### System transitions
 
 | transition | effect |
@@ -128,6 +148,22 @@ about it is kept.
 Known limit: the `app` bucket still records the browser as frontmost while a private window is
 focused; only the window and tab are excluded.
 
+### Browsers fail closed (I2)
+
+A `window` observation from a browser (the list in `crates/core/src/privacy/defaults.rs`:
+Safari, Chrome, Edge, Brave, Arc, Firefox, Opera, Vivaldi and others, by bundle id and
+executable name) never keeps its title, URL or path. After the private and exclusion checks
+above (a private or excluded-domain window is still `Excluded`), it is stored as a window with
+an empty title, no doc, no URL, no domain, and neither edited nor untitled: the time counts
+under the browser, shown as "<browser> — page hidden". A window title can't be checked against
+the domain rules or the private flag, so a bank page's title must never land through it.
+
+A page's title and URL land only through the `browser` bucket, from the browser's own
+extension (I4), which knows the URL (so the domain rules apply) and whether the window is
+private. The macOS watcher doesn't even read a browser's window (no Accessibility call, no
+observer), so this rule is enforced twice. An unknown browser is not on the list and is treated
+like any app: add new ones to the list.
+
 ### Redaction
 
 Applied to window titles, browser titles, document paths and normalised URLs:
@@ -147,5 +183,8 @@ Applied to window titles, browser titles, document paths and normalised URLs:
 - WAL journal, `synchronous = NORMAL`, `secure_delete = ON`, `temp_store = MEMORY`.
 - Schema changes go through numbered migrations recorded in `schema_version`.
 - The recorder batches: heartbeats only change memory; `flush()` writes every new or changed
-  event in one transaction. The daemon flushes about once a second. A crash loses at most the
-  unflushed batch.
+  event in one transaction. The daemon (I2) flushes every 5 s, and at once on lock, sleep,
+  pause, quit and before any request that reads data. A crash loses at most the last 5 s.
+- While the daemon runs, only it opens the store; the CLI talks to it through a Unix socket
+  beside the database (mode 0600, in a 0700 directory, same-user peers only). Files are created
+  with umask 077.
