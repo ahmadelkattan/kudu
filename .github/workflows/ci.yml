@@ -34,6 +34,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Toolchain
         run: rustc --version && cargo --version
+      - name: Strawberry Perl for OpenSSL (Windows)
+        # OpenSSL's Configure needs a native Windows Perl for MSVC builds. Under `shell: bash`
+        # (Git Bash) plain `perl` is MSYS Perl, which fails; pin Strawberry Perl for every step.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: "\"OPENSSL_SRC_PERL=C:\\Strawberry\\perl\\bin\\perl.exe\" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append"
       - name: Build
         run: cargo build --workspace --all-targets --locked
       - name: Test
@@ -42,6 +48,9 @@ jobs:
         if: runner.os != 'Linux'
         continue-on-error: true
         run: cargo test -p solo-core --test keychain --locked -- --ignored
+      - name: Build the budget harness (release)
+        # Built in its own step so a build failure fails the job; only the numbers are tolerated.
+        run: cargo build --release --locked -p solo-budget
       - name: Budget harness (2 minutes)
         # Shared CI runners are noisy VMs: the numbers are recorded per OS, but the binding
         # budget is measured on real laptops, so this step reports without failing the job.
@@ -49,7 +58,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          cargo run --release --locked -p solo-budget -- --duration 120 --json budget.json | tee budget.txt || status=$?
+          target/release/solo-budget --duration 120 --json budget.json | tee budget.txt || status=$?
           { echo '### Budget: ${{ matrix.name }}'; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Binaries run on macOS 12
