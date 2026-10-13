@@ -12,7 +12,7 @@
 # Notes, Safari, and a separate Chrome instance on a local page, closed afterwards) for
 # MINUTES − IDLE_MINUTES, then no switching for IDLE_MINUTES: with nobody at the Mac, idle
 # must start 5 minutes after the last input. Switching pauses while someone is using the Mac
-# (input in the last 30 s), so it never fights a person for the focus. Activation goes through
+# (input in the last 3 minutes), so it never takes the focus from someone reading. Activation goes through
 # AppKit in-process (JXA), not Apple Events, so no Automation permission is needed. Typing into
 # TextEdit needs Accessibility or Automation for this terminal; without them the workload has
 # no typing (the report says which).
@@ -48,12 +48,15 @@ SCRATCH=$(mktemp -d /tmp/solo-budget-chrome.XXXX)
 cat > "$SCRATCH/page.html" <<'HTML'
 <!doctype html><title>solo budget page</title><h1>A page left open</h1>
 HTML
+START_FRONT=$(front_app)
 CHROME_PID=""
 if [ -d "/Applications/Google Chrome.app" ]; then
-    open -n -a "Google Chrome" --args --user-data-dir="$SCRATCH/profile" --no-first-run \
+    open -g -n -a "Google Chrome" --args --user-data-dir="$SCRATCH/profile" --no-first-run \
         --no-default-browser-check --disable-sync "file://$SCRATCH/page.html"
     sleep 6
     CHROME_PID=$(pgrep -f "MacOS/Google Chrome --user-data-dir=$SCRATCH/profile" | head -1)
+    # Chrome brings its new window forward even with `open -g`: give the focus back at once.
+    activate "$START_FRONT"
 fi
 cleanup() {
     [ -n "$CHROME_PID" ] && kill "$CHROME_PID" 2>/dev/null
@@ -62,7 +65,6 @@ cleanup() {
     [ -n "${START_FRONT:-}" ] && activate "$START_FRONT"
 }
 trap cleanup EXIT
-START_FRONT=$(front_app)
 
 say "daemon pid $PID, socket $SOCK; $MINUTES min, the last $IDLE_MINUTES without switching"
 say "test Chrome pid ${CHROME_PID:-none}; HID idle $(hid_idle) s; frontmost $START_FRONT"
@@ -77,7 +79,7 @@ paused=0
 end=$((SECONDS + (MINUTES - IDLE_MINUTES) * 60))
 i=0
 while [ $SECONDS -lt $end ]; do
-    if [ "$(hid_idle)" -lt 30 ]; then
+    if [ "$(hid_idle)" -lt 180 ]; then
         paused=$((paused + 10))
         sleep 10
         continue

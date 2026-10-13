@@ -300,7 +300,7 @@ fn e2e_4_browser_page_title_never_lands() {
     let probe = ProbeLog::start(&d.paths);
     let before = mac::running(CHROME);
     Command::new("/usr/bin/open")
-        .args(["-n", "-a"])
+        .args(["-g", "-n", "-a"])
         .arg(chrome_app)
         .arg("--args")
         .arg(format!("--user-data-dir={}", profile.display()))

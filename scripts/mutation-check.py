@@ -203,6 +203,12 @@ MUTATIONS = [
         ["-p", "solo-capture-macos", "--lib", "afk::"],
     ),
     (
+        "afk: assertions not checked on the look that turns idle",
+        "crates/capture-macos/src/core.rs",
+        [("            && (self.afk.would_turn_idle(now.wall_ms, secs)", "            && (false")],
+        ["-p", "solo-capture-macos", "--lib", "core::"],
+    ),
+    (
         "assertions: keep-awake tools count as watching",
         "crates/capture-macos/src/assertions.rs",
         [("            && !KEEP_AWAKE_TOOLS.contains(&name.as_str())\n", "")],

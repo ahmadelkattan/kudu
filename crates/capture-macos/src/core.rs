@@ -13,6 +13,10 @@ use solo_capture::{
 };
 use std::sync::Arc;
 
+/// While the user is past the idle timeout, power assertions are listed every this many ticks
+/// (and always on the look that would turn the user idle).
+pub const ASSERTION_POLL_TICKS: u64 = 5;
+
 /// Bucket watcher names (`BucketRef::watcher`).
 pub const WATCHER_APP: &str = "solo-mac-app";
 pub const WATCHER_WINDOW: &str = "solo-mac-window";
@@ -407,7 +411,13 @@ impl WatcherCore {
             return;
         }
         let secs = os.seconds_since_input();
-        let held = self.afk.past_timeout(secs) && os.display_sleep_prevented();
+        // Listing power assertions is an IPC to powerd (about 0.2 ms): ask only past the
+        // timeout, always on the look that would turn the user idle (so a video is never taken
+        // for idle), and otherwise every 5th tick.
+        let ask = self.afk.past_timeout(secs)
+            && (self.afk.would_turn_idle(now.wall_ms, secs)
+                || self.status.ticks.is_multiple_of(ASSERTION_POLL_TICKS));
+        let held = ask && os.display_sleep_prevented();
         for (ts, idle) in self.afk.update(now.wall_ms, secs, held) {
             self.sink.send(Signal::Heartbeat(Heartbeat {
                 bucket: self.afk_bucket.clone(),
@@ -832,5 +842,51 @@ pub(crate) mod tests {
         os.idle_secs = 1000.0;
         c.tick(&mut os, at(1_000_000));
         assert!(c.status().idle);
+        // While idle, the list is asked for only every 5th tick.
+        let before = os.assertion_queries;
+        for s in 1..=20 {
+            os.idle_secs = 1000.0 + s as f64;
+            c.tick(&mut os, at(1_000_000 + s * 1000));
+        }
+        assert_eq!(
+            os.assertion_queries - before,
+            4,
+            "every 5th tick while idle"
+        );
+        assert!(c.status().idle);
+    }
+
+    #[test]
+    fn a_video_found_late_never_leaves_an_idle_gap() {
+        // A video starts with the last input; the assertion is checked on the look that would
+        // turn the user idle, so the user stays active throughout, even though most ticks
+        // don't ask.
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            front: Some(app("com.apple.TextEdit", 10)),
+            assertion: true,
+            idle_secs: 2.0,
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        for s in 1..=900 {
+            // The last input came 2 s before the start, so the timeout falls on tick 298: not
+            // a 5th tick, which only the look-that-would-turn-idle check covers.
+            os.idle_secs = s as f64 + 2.0;
+            c.tick(&mut os, at(s * 1000));
+            assert!(!c.status().idle, "idle at {s} s while a video plays");
+        }
+        let idle_beats = sink
+            .take()
+            .into_iter()
+            .filter(|s| matches!(s, Signal::Heartbeat(h) if h.obs == Observation::Afk { status: AfkObs::Idle }))
+            .count();
+        assert_eq!(idle_beats, 0);
+        assert!(
+            os.assertion_queries < 900 / 4,
+            "{} queries",
+            os.assertion_queries
+        );
     }
 }

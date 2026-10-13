@@ -72,7 +72,7 @@ def measure(name, pid, match):
     c0, t0 = tree_cpu(match), time.time()
     paused = 0.0
     while time.time() - t0 < MIN * 60:
-        if hid_idle() < 30:
+        if hid_idle() < 180:
             paused += 10
             time.sleep(10)
             continue
@@ -98,9 +98,13 @@ def main():
     if os.path.isdir("/Applications/Google Chrome.app"):
         with open(f"{scratch}/page.html", "w") as f:
             f.write("<!doctype html><title>solo other-apps page</title><h1>left open</h1>")
-        sh("open", "-n", "-a", "Google Chrome", "--args", f"--user-data-dir={scratch}/profile",
+        sh("open", "-g", "-n", "-a", "Google Chrome", "--args", f"--user-data-dir={scratch}/profile",
            "--no-first-run", "--no-default-browser-check", "--disable-sync", f"file://{scratch}/page.html")
         time.sleep(8)
+        # Chrome brings its new window forward even with `open -g`: give the focus back.
+        m = re.search(r'"(.*?)"', sh("lsappinfo", "info", "-only", "bundleid", front).stdout)
+        if m:
+            sh("osascript", "-l", "JavaScript", "-e", f"ObjC.import('AppKit'); var a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('{m.group(1)}'); if (a.count > 0) {{ a.objectAtIndex(0).activateWithOptions(2) }}")
         out = sh("pgrep", "-f", f"MacOS/Google Chrome --user-data-dir={scratch}/profile").stdout.split()
         if out:
             chrome_pid = int(out[0])

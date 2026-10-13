@@ -66,6 +66,14 @@ impl AfkTracker {
         (secs_since_input * 1000.0) as Ms >= self.timeout_ms
     }
 
+    /// Whether this look would turn the user idle, unless an assertion says otherwise. The
+    /// caller must ask about assertions on such a look; on others it may ask less often,
+    /// because the evidence of the last check carries over and bridging covers the gaps.
+    pub fn would_turn_idle(&self, now: Ms, secs_since_input: f64) -> bool {
+        let since = (secs_since_input.max(0.0) * 1000.0) as Ms;
+        !self.is_idle() && now - self.evidence.max(now - since) >= self.timeout_ms
+    }
+
     /// One look at the machine. Returns the heartbeats to send, in order: `(ts, idle)`.
     pub fn update(
         &mut self,
