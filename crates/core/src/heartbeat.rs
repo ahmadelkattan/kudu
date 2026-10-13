@@ -205,6 +205,18 @@ impl Engine {
         }
     }
 
+    /// Whether a heartbeat now would be recorded (the host is neither locked nor asleep).
+    pub fn accepts_heartbeats(&self) -> bool {
+        !(self.locked || self.asleep)
+    }
+
+    /// Counts a heartbeat that arrived while locked or asleep, without looking at it.
+    pub fn drop_heartbeat(&mut self) -> Outcome {
+        self.stats.heartbeats += 1;
+        self.stats.dropped_locked += 1;
+        Outcome::Dropped
+    }
+
     /// Applies one heartbeat whose observation has already been through the privacy rules.
     pub fn heartbeat(&mut self, bucket: &BucketRef, ts: Ms, data: EventData) -> Outcome {
         self.stats.heartbeats += 1;

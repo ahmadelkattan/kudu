@@ -93,13 +93,11 @@ impl Recorder {
             self.stats.dropped_paused += 1;
             return Ok(Outcome::Dropped);
         }
-        let bucket = normalize_bucket(&hb.bucket);
-        if self.engine.is_locked() || self.engine.is_asleep() {
-            // Don't even look at the observation: the engine would drop it.
-            return Ok(self
-                .engine
-                .heartbeat(&bucket, hb.ts, crate::model::EventData::Excluded));
+        if !self.engine.accepts_heartbeats() {
+            // Locked or asleep: nothing is recorded, so the observation isn't even read.
+            return Ok(self.engine.drop_heartbeat());
         }
+        let bucket = normalize_bucket(&hb.bucket);
         let data = self.policy.sanitize(&hb.obs);
         Ok(self.engine.heartbeat(&bucket, hb.ts, data))
     }

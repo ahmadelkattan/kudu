@@ -31,9 +31,9 @@ MUTATIONS = [
         ["-p", "solo-core", "--lib", "heartbeat::"],
     ),
     (
-        "heartbeat: record while locked or asleep",
+        "heartbeat: record while locked or asleep (both guards off)",
         "crates/core/src/heartbeat.rs",
-        [("if self.locked || self.asleep {", "if false {")],
+        [("        !(self.locked || self.asleep)", "        true"), ("        if self.locked || self.asleep {", "        if false {")],
         ["-p", "solo-core", "--test", "store", "the_writer_stores_exactly"],
     ),
     (

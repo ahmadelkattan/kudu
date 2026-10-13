@@ -37,7 +37,10 @@ fn pair(iter: u64, i: u64) -> [Heartbeat; 2] {
         Heartbeat {
             bucket: BucketRef::new(BucketKind::App, "crash-app", HOST),
             ts,
-            obs: Observation::App(AppObs { app_id: format!("app.{}", n % 5), app_name: "x".into() }),
+            obs: Observation::App(AppObs {
+                app_id: format!("app.{}", n % 5),
+                app_name: "x".into(),
+            }),
         },
         Heartbeat {
             bucket: BucketRef::new(BucketKind::Window, "crash-window", HOST),
@@ -58,7 +61,9 @@ fn pair(iter: u64, i: u64) -> [Heartbeat; 2] {
 /// The child writer. Does nothing unless run by `writer_survives_being_killed_mid_batch`.
 #[test]
 fn crash_child() {
-    let Ok(db) = std::env::var("SOLO_CRASH_DB") else { return };
+    let Ok(db) = std::env::var("SOLO_CRASH_DB") else {
+        return;
+    };
     let key = Key::from_hex(&std::env::var("SOLO_CRASH_KEY").unwrap()).unwrap();
     let iter: u64 = std::env::var("SOLO_CRASH_ITER").unwrap().parse().unwrap();
     let mut rec = Recorder::new(Store::open_with_key(db.as_ref(), &key).unwrap()).unwrap();
@@ -97,7 +102,10 @@ fn expected(iter: u64, n: u64) -> BTreeMap<BucketKind, Vec<Event>> {
 fn stored(store: &Store, iter: u64) -> BTreeMap<BucketKind, Vec<Event>> {
     let buckets = store.buckets(Some(HOST)).unwrap();
     let mut by_kind: BTreeMap<BucketKind, Vec<Event>> = BTreeMap::new();
-    for e in store.events(HOST, base(iter), base(iter) + 50_000_000).unwrap() {
+    for e in store
+        .events(HOST, base(iter), base(iter) + 50_000_000)
+        .unwrap()
+    {
         let kind = buckets.iter().find(|b| b.id == e.bucket_id).unwrap().kind;
         by_kind.entry(kind).or_default().push(e.event);
     }
@@ -149,7 +157,8 @@ fn writer_survives_being_killed_mid_batch() {
         // Wait for the first acknowledged batch (or not, one time in ten), then a random
         // stretch of the write loop, then kill: most kills land inside a transaction.
         if next(&mut rng) % 10 != 0 {
-            rx.recv_timeout(Duration::from_secs(20)).expect("child never acknowledged a batch");
+            rx.recv_timeout(Duration::from_secs(20))
+                .expect("child never acknowledged a batch");
         }
         std::thread::sleep(Duration::from_micros(next(&mut rng) % 40_000));
         child.kill().unwrap();
@@ -160,7 +169,9 @@ fn writer_survives_being_killed_mid_batch() {
 
         let store = Store::open_with_key(&db, &key)
             .unwrap_or_else(|e| panic!("iteration {iter}: the store did not reopen: {e}"));
-        store.integrity_check().unwrap_or_else(|e| panic!("iteration {iter}: {e}"));
+        store
+            .integrity_check()
+            .unwrap_or_else(|e| panic!("iteration {iter}: {e}"));
         let got = stored(&store, iter);
         let acked = expected(iter, last_ack);
         if got == acked {
@@ -169,7 +180,8 @@ fn writer_survives_being_killed_mid_batch() {
             in_flight_landed += 1; // committed before the ACK could be printed
             verified.push((iter, got));
         } else {
-            let count = |m: &BTreeMap<BucketKind, Vec<Event>>| m.values().map(Vec::len).sum::<usize>();
+            let count =
+                |m: &BTreeMap<BucketKind, Vec<Event>>| m.values().map(Vec::len).sum::<usize>();
             panic!(
                 "iteration {iter}: store holds {} events, matching neither the last acknowledged \
                  batch ({last_ack} heartbeats, {} events) nor the one in flight",
@@ -182,9 +194,16 @@ fn writer_survives_being_killed_mid_batch() {
     // Nothing written in an earlier iteration was disturbed by a later crash.
     let store = Store::open_with_key(&db, &key).unwrap();
     for (iter, want) in &verified {
-        assert_eq!(&stored(&store, *iter), want, "iteration {iter} changed after later crashes");
+        assert_eq!(
+            &stored(&store, *iter),
+            want,
+            "iteration {iter} changed after later crashes"
+        );
     }
-    let total: i64 = store.connection().query_row("SELECT count(*) FROM events", [], |r| r.get(0)).unwrap();
+    let total: i64 = store
+        .connection()
+        .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+        .unwrap();
     let windows = store
         .events(HOST, 0, Ms::MAX / 4)
         .unwrap()
@@ -195,5 +214,8 @@ fn writer_survives_being_killed_mid_batch() {
         "crash test: {ITERATIONS} kills, {acks_total} acknowledged batches, {in_flight_landed} \
          in-flight batches landed after the last ACK, {total} events ({windows} windows) intact"
     );
-    assert!(acks_total > ITERATIONS, "the children wrote too little to exercise anything");
+    assert!(
+        acks_total > ITERATIONS,
+        "the children wrote too little to exercise anything"
+    );
 }

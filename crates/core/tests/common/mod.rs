@@ -47,7 +47,9 @@ pub fn decrypted_db(path: &Path, key: &Key) -> Vec<u8> {
 /// Every frame of the WAL file, decrypted. Empty if there is no WAL.
 pub fn decrypted_wal(path: &Path, key: &Key) -> Vec<u8> {
     let wal = database_files(path)[1].clone();
-    let Ok(bytes) = std::fs::read(&wal) else { return Vec::new() };
+    let Ok(bytes) = std::fs::read(&wal) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     let mut pos = 32;
     while pos + 24 + PAGE <= bytes.len() {
@@ -60,7 +62,11 @@ pub fn decrypted_wal(path: &Path, key: &Key) -> Vec<u8> {
 
 /// The raw bytes of the database and its WAL and shared-memory files.
 pub fn raw_bytes(path: &Path) -> Vec<u8> {
-    database_files(path).iter().filter_map(|f| std::fs::read(f).ok()).flatten().collect()
+    database_files(path)
+        .iter()
+        .filter_map(|f| std::fs::read(f).ok())
+        .flatten()
+        .collect()
 }
 
 pub fn contains(haystack: &[u8], needle: &str) -> bool {
@@ -74,7 +80,10 @@ pub fn app_hb(ts: Ms, app: &str) -> Signal {
     Signal::Heartbeat(Heartbeat {
         bucket: BucketRef::new(BucketKind::App, "t-app", HOST),
         ts,
-        obs: Observation::App(AppObs { app_id: app.into(), app_name: app.into() }),
+        obs: Observation::App(AppObs {
+            app_id: app.into(),
+            app_name: app.into(),
+        }),
     })
 }
 
@@ -98,10 +107,18 @@ pub fn tab_hb(ts: Ms, url: &str, title: &str, private: bool) -> Signal {
     Signal::Heartbeat(Heartbeat {
         bucket: BucketRef::browser("t-ext", HOST, "com.google.chrome"),
         ts,
-        obs: Observation::Browser(BrowserObs { url: url.into(), title: title.into(), private }),
+        obs: Observation::Browser(BrowserObs {
+            url: url.into(),
+            title: title.into(),
+            private,
+        }),
     })
 }
 
 pub fn system(ts: Ms, t: SystemTransition) -> Signal {
-    Signal::System(SystemSignal { bucket: BucketRef::new(BucketKind::System, "t-sys", HOST), ts, transition: t })
+    Signal::System(SystemSignal {
+        bucket: BucketRef::new(BucketKind::System, "t-sys", HOST),
+        ts,
+        transition: t,
+    })
 }

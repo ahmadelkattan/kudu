@@ -22,23 +22,79 @@ struct Step {
     private: bool,
 }
 
-const fn step(app: &'static str, title: &'static str, url: Option<&'static str>, private: bool) -> Step {
-    Step { app, title, path: None, url, private }
+const fn step(
+    app: &'static str,
+    title: &'static str,
+    url: Option<&'static str>,
+    private: bool,
+) -> Step {
+    Step {
+        app,
+        title,
+        path: None,
+        url,
+        private,
+    }
 }
 
 const CHROME: &str = "com.google.Chrome";
 
 /// One minute each.
 const STEPS: &[Step] = &[
-    step(CHROME, "solo/core - GitHub", Some("https://github.com/ahmadelkattan/solo"), false),
-    step("com.1password.1password", "Vault PLANTED-PM-hunter2", None, false),
-    step(CHROME, "PLANTED-PRIV-title", Some("https://private.example/PLANTED-PRIV-path"), true),
-    step(CHROME, "Chase PLANTED-BANK-title", Some("https://secure.chase.com/web/auth?acct=PLANTED-BANK-qs"), false),
-    step(CHROME, "Inbox - jane.doe.7731@example.com - Gmail", Some("https://mail.google.com/mail/u/0/#inbox"), false),
-    step("com.apple.mail", "Receipt card 4111 1111 1111 1111", None, false),
-    step(CHROME, "Reset password", Some("https://app.example.com/reset?token=PLANTED-TOKEN-xyz"), false),
-    step(CHROME, "PLANTED-THERAPY session", Some("https://therapy-notes.example/session"), false),
-    step(CHROME, "PLANTED-HEALTH messages", Some("https://mychart.examplehealth.org/MyChart/Messages"), false),
+    step(
+        CHROME,
+        "solo/core - GitHub",
+        Some("https://github.com/ahmadelkattan/solo"),
+        false,
+    ),
+    step(
+        "com.1password.1password",
+        "Vault PLANTED-PM-hunter2",
+        None,
+        false,
+    ),
+    step(
+        CHROME,
+        "PLANTED-PRIV-title",
+        Some("https://private.example/PLANTED-PRIV-path"),
+        true,
+    ),
+    step(
+        CHROME,
+        "Chase PLANTED-BANK-title",
+        Some("https://secure.chase.com/web/auth?acct=PLANTED-BANK-qs"),
+        false,
+    ),
+    step(
+        CHROME,
+        "Inbox - jane.doe.7731@example.com - Gmail",
+        Some("https://mail.google.com/mail/u/0/#inbox"),
+        false,
+    ),
+    step(
+        "com.apple.mail",
+        "Receipt card 4111 1111 1111 1111",
+        None,
+        false,
+    ),
+    step(
+        CHROME,
+        "Reset password",
+        Some("https://app.example.com/reset?token=PLANTED-TOKEN-xyz"),
+        false,
+    ),
+    step(
+        CHROME,
+        "PLANTED-THERAPY session",
+        Some("https://therapy-notes.example/session"),
+        false,
+    ),
+    step(
+        CHROME,
+        "PLANTED-HEALTH messages",
+        Some("https://mychart.examplehealth.org/MyChart/Messages"),
+        false,
+    ),
     Step {
         app: "com.apple.Preview",
         title: "contract (jane.doe.7731@example.com).pdf",
@@ -49,7 +105,16 @@ const STEPS: &[Step] = &[
     step("com.microsoft.VSCode", "main.rs - solo", None, false),
 ];
 
-const PLANTED: &[&str] = &["PLANTED", "hunter2", "jane.doe.7731@example.com", "4111 1111 1111 1111", "1111 1111"];
+const PLANTED: &[&str] = &[
+    "PLANTED",
+    // The password manager's own id and name: not even "it was frontmost" may land.
+    "1password",
+    "1Password",
+    "hunter2",
+    "jane.doe.7731@example.com",
+    "4111 1111 1111 1111",
+    "1111 1111",
+];
 const MUST_APPEAR: &[&str] = &[
     "Inbox - [email] - Gmail",
     "Receipt card [number]",
@@ -64,13 +129,18 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
     let path = dir.path().join("p.db");
     let key = Key::generate().unwrap();
     let mut rec = Recorder::new(Store::open_with_key(&path, &key).unwrap()).unwrap();
-    rec.set_user_exclusions(&[], &["therapy-notes.example".to_string()], T0).unwrap();
+    rec.set_user_exclusions(&[], &["therapy-notes.example".to_string()], T0)
+        .unwrap();
 
     let mut ts = T0;
     for st in STEPS {
         for _ in 0..60 {
             let mut window = window_hb(ts, st.app, st.title, st.url, st.private);
-            if let Signal::Heartbeat(Heartbeat { obs: Observation::Window(w), .. }) = &mut window {
+            if let Signal::Heartbeat(Heartbeat {
+                obs: Observation::Window(w),
+                ..
+            }) = &mut window
+            {
                 w.path = st.path.map(Into::into);
             }
             let mut signals = vec![app_hb(ts, st.app), window];
@@ -87,12 +157,30 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
     rec.signal(&app_hb(ts, "com.microsoft.VSCode")).unwrap();
     let store = rec.into_store().unwrap();
 
-    let m = metrics::compute(&store, HOST, T0, ts + 1, &MetricsConfig::default(), &FixedOffset::UTC).unwrap();
+    let m = metrics::compute(
+        &store,
+        HOST,
+        T0,
+        ts + 1,
+        &MetricsConfig::default(),
+        &FixedOffset::UTC,
+    )
+    .unwrap();
     // 1Password, the private window, the bank, the user's own domain, the health portal.
     assert_eq!(m.excluded_ms, 5 * 60_000, "excluded time is counted");
     assert_eq!(m.active_ms, STEPS.len() as Ms * 60_000);
     assert!(!m.per_app_ms.contains_key("com.1password.1password"));
-    assert!(m.per_domain_ms.keys().all(|d| !d.contains("chase") && !d.contains("therapy") && !d.contains("mychart")));
+    // No stored event names an excluded app, in any bucket.
+    let policy = solo_core::privacy::Policy::default();
+    for e in store.events(HOST, T0, ts + 1).unwrap() {
+        if let Some(app) = e.event.data.app_id() {
+            assert!(!policy.app_excluded(app), "excluded app {app} stored");
+        }
+    }
+    assert!(m
+        .per_domain_ms
+        .keys()
+        .all(|d| !d.contains("chase") && !d.contains("therapy") && !d.contains("mychart")));
 
     // Scan everything a person or an attacker with the key could look at.
     let mut export = Vec::new();
@@ -106,7 +194,11 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
             .connection()
             .prepare("SELECT coalesce(app_id,'')||coalesce(app_name,'')||coalesce(title,'')||coalesce(doc,'')||coalesce(url,'')||coalesce(domain,'') FROM events")
             .unwrap();
-        let rows: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let rows: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
         rows.join("\n").into_bytes()
     };
     for (name, bytes) in [
@@ -123,7 +215,13 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
     // Positive controls: the redacted forms are stored, and the scans can see them.
     for s in MUST_APPEAR {
         assert!(contains(&every_text, s), "{s:?} should be stored");
-        assert!(contains(&decrypted_live, s), "{s:?} should be visible to the page decryptor");
-        assert!(!contains(&raw, s), "{s:?} must not be readable without the key");
+        assert!(
+            contains(&decrypted_live, s),
+            "{s:?} should be visible to the page decryptor"
+        );
+        assert!(
+            !contains(&raw, s),
+            "{s:?} must not be readable without the key"
+        );
     }
 }

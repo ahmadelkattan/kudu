@@ -8,7 +8,10 @@
 fn real_keychain_round_trip() {
     use solo_core::key::{load_or_create, KeyProvider, KeychainKeyProvider};
     use solo_core::store::Store;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let keys = KeychainKeyProvider::new(format!("solo-test-{}-{nanos}", std::process::id()));
     assert!(keys.load().unwrap().is_none());
     let (key, created) = load_or_create(&keys).unwrap();
@@ -18,6 +21,9 @@ fn real_keychain_round_trip() {
     let path = dir.path().join("k.db");
     let store = Store::open(&path, &keys).unwrap();
     store.wipe(&keys).unwrap();
-    assert!(keys.load().unwrap().is_none(), "wipe removed the keychain item");
+    assert!(
+        keys.load().unwrap().is_none(),
+        "wipe removed the keychain item"
+    );
     assert!(!path.exists());
 }
