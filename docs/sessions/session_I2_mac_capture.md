@@ -76,7 +76,7 @@ named tests failed. **Final run: 43/43 caught** (20 new for I2). I1's 23 are all
 | 7 | **Crash and restart** (`e2e_7`): `kill -9` under launchd | **pass**: restarted 283 ms later with a new pid, `quick_check` and `cipher_integrity_check` pass, **5.0 s lost** (5031 ms between the kill and the last stored instant; the bound is a 5 s flush plus a 1.5 s tick) | caught: no flush every 5 s; KeepAlive off |
 | 8 | **IPC** (`e2e_8`, `daemon/tests/ipc.rs`, `server::tests`) | **pass**: directory 0700, socket 0600, database and WAL 0600; `solo pause` through the socket records nothing until `solo resume`; a second daemon on the same store refused; a malformed request answered with an error. **Another user's connection is refused**: unit test on the peer check (this Mac has no second user) | caught: any user may connect; socket readable by everyone; directory not private; a second daemon allowed |
 | 9 | **Budget, 60 minutes** | **pass**: 0.038% of one core on average (p95 0.055%), RSS max 9.2 MB, 0.91 interrupt wakeups a second (p95 1.17), 23.7 SQLite pages a minute. The hour was mostly real use (someone was at the Mac) plus 23 scripted switches, and has no Accessibility share (not granted). Details below | the harness exits non-zero when a target is missed |
-| 10 | **Other apps not heavier** | **not run**: it switches apps for 20 minutes, and the Mac was in use. Without the grant the daemon touches no other app at all (no AX call, no observer), so it could only have measured noise. `scripts/other-apps-macos.py` is ready (checklist) | — |
+| 10 | **Other apps not heavier** | **within noise, and the run can't show more yet**: Claude.app (the Electron app here; VS Code and Slack aren't installed) 3.91% of one core with the daemon, 2.95% without; a separate Chrome 1.27% with, 2.58% without. The differences go both ways, and someone used the Mac during most of the four 5-minute windows. Without the grant the daemon makes no AX call to any app, and it never reads a browser at all, so neither app could switch on its accessibility tree. Re-run `scripts/other-apps-macos.py` after the grant (checklist) | — |
 | 11 | **Everything from I1 still passes**, mutation check included | **pass**: all I1 tests, the three persona replays reproduce their keys with browsers failing closed, 23/23 I1 mutations caught | — |
 
 ### Also proven
@@ -288,10 +288,18 @@ are loaded; still a third of the 30 MB target.
 
 ### Other apps
 
-Not measured (above). The daemon reads nothing from browsers by design, and nothing from any
-app without the grant; after the grant, `python3 scripts/other-apps-macos.py` compares an
-Electron app (VS Code, Slack, else Claude) and a separate Chrome, 5 minutes each with the
-daemon running and stopped.
+`python3 scripts/other-apps-macos.py --minutes 5`, 17:00–17:22, with a test daemon under
+launchd. Each app was kept frontmost for 5 minutes with the daemon running, then stopped; CPU
+is the whole process tree's (helpers and renderers included), from `ps`.
+
+| app | daemon running | daemon stopped |
+|---|---|---|
+| Claude.app (Electron) | 3.91% of one core | 2.95% |
+| Chrome, a separate instance on a local page | 1.27% | 2.58% |
+
+Noise, in both directions: someone used the Mac during most of each window (the script paused
+its re-activation for 220–300 s of each 300 s). The daemon made no AX call to either app (no
+grant), and never reads a browser by design. The meaningful run is after the grant.
 
 ## Dependencies and licences
 
