@@ -194,7 +194,7 @@ impl Recorder {
 
     pub fn set_retention_days(&mut self, days: Option<u32>) -> Result<()> {
         match days {
-            Some(d) if d == 0 => Err(Error::Invalid("retention must be at least one day".into())),
+            Some(0) => Err(Error::Invalid("retention must be at least one day".into())),
             Some(d) => self.store.set_setting(SETTING_RETENTION_DAYS, &d),
             None => self.store.remove_setting(SETTING_RETENTION_DAYS),
         }

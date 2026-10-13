@@ -436,7 +436,7 @@ fn parent(duration: u64, seed: u64, flush_every: u64) -> Report {
             break;
         };
         let now = Instant::now();
-        if s as usize % CPU_WINDOW_SECS == 0 {
+        if (s as usize).is_multiple_of(CPU_WINDOW_SECS) {
             let wall_ms = now.duration_since(window.0).as_secs_f64() * 1000.0;
             cpu_pct.push((cpu - window.1) as f64 / wall_ms * 100.0);
             window = (now, cpu);

@@ -73,7 +73,7 @@ impl<'a> Track<'a> {
 
 /// Clips to `[from, to)` and drops any part of an event that overlaps time covered by an
 /// earlier-recorded event of the same bucket (only possible after a backward clock jump).
-fn clean<'a>(mut events: Vec<&'a StoredEvent>, from: Ms, to: Ms) -> Vec<(Ms, Ms, &'a EventData)> {
+fn clean(mut events: Vec<&StoredEvent>, from: Ms, to: Ms) -> Vec<(Ms, Ms, &EventData)> {
     events.sort_by_key(|e| e.id);
     let mut covered: Vec<(Ms, Ms)> = Vec::new(); // sorted, disjoint
     let mut max_end = Ms::MIN;

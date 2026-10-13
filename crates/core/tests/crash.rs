@@ -50,7 +50,7 @@ fn pair(iter: u64, i: u64) -> [Heartbeat; 2] {
                 title: format!("window {n}"),
                 path: None,
                 url: None,
-                edited: n % 3 == 0,
+                edited: n.is_multiple_of(3),
                 untitled: false,
                 private: false,
             }),
@@ -156,7 +156,7 @@ fn writer_survives_being_killed_mid_batch() {
         });
         // Wait for the first acknowledged batch (or not, one time in ten), then a random
         // stretch of the write loop, then kill: most kills land inside a transaction.
-        if next(&mut rng) % 10 != 0 {
+        if !next(&mut rng).is_multiple_of(10) {
             rx.recv_timeout(Duration::from_secs(20))
                 .expect("child never acknowledged a batch");
         }
