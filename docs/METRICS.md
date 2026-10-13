@@ -1,0 +1,149 @@
+# Metric definitions
+
+Every screen, report, card and MCP answer that shows one of these numbers uses the definition
+here, computed by `crates/core/src/metrics.rs`. The fixture answer keys (`crates/fixtures`)
+implement the same definitions separately, by a different method (one cell per second), without
+depending on the core. If code and this page disagree, the page is the spec: fix the code, or
+change the page on purpose and regenerate the keys.
+
+Events and their stored fields are defined in [EVENTS.md](EVENTS.md).
+
+## Inputs
+
+- A host. Metrics are computed for one host at a time. (Two machines used at the same moment
+  would otherwise count twice; combining hosts is a later decision.)
+- A range `[from, to)` in UTC milliseconds. Every event is clipped to the range first.
+- A time-zone provider giving the local UTC offset at any instant. Fixtures use a fixed offset;
+  the CLI uses the OS's zone.
+- Settings, with these defaults:
+
+  | setting | default |
+  |---|---|
+  | working days | Monday to Friday |
+  | working hours | 09:00 to 18:00 local, each working day |
+  | focus: longest interruption that does not end a block | under 120 s |
+  | focus: shortest block listed as a focus block | 600 s |
+
+## 1. The timeline
+
+### 1.1 Cleaning each bucket
+
+- **Heartbeat buckets** (`app`, `window`, `afk`, `browser`): take the bucket's events in the order
+  they were recorded (row id). Drop any part of an event that overlaps time already covered by an
+  earlier-recorded event of the same bucket. This only happens after the clock went backwards, and
+  it means no instant is ever counted twice.
+- **System bucket**: *locked time* is the union of `locked` events; *asleep time* is the union of
+  `asleep` events. Clock-jump markers have no duration and are ignored here.
+
+### 1.2 The state of each instant
+
+At every instant `t` in the range, exactly one state applies, the first that matches:
+
+1. **asleep**: `t` is in asleep time.
+2. **locked**: `t` is in locked time.
+3. **untracked**: no `app` event and no `window` event covers `t`.
+4. **idle**: an `afk` event with `idle = true` covers `t`. No `afk` event means not idle.
+5. **excluded**: the covering `app` event is excluded, or the covering `window` event is excluded,
+   or the joined browser event (below) is excluded.
+6. **active**: everything else.
+
+`active` and `excluded` instants together are the user's **active time**: at the machine, not idle.
+
+### 1.3 What an active instant is attributed to
+
+For an `active` instant `t`:
+
+- **app**: the covering `app` event's app id; if no `app` event covers `t`, the covering `window`
+  event's app id.
+- **window**: the covering `window` event, but only if its app id equals the instant's app.
+- **browser**: the covering event of a browser bucket whose browser (`BucketRef.app`) equals the
+  instant's app. (A browser's extension keeps reporting its tab while another app is in front;
+  that time is not browser time.) If two browser buckets match, the one with the lower bucket id.
+  An excluded joined browser event makes the instant `excluded` (state 5).
+- **doc**: the window's doc if the window is used and has one; otherwise the browser event's URL;
+  otherwise none.
+- **domain**: the browser event's domain; otherwise the window's domain if the window is used;
+  otherwise none.
+- **title**: the window's title if used; otherwise the browser event's title. (Display only.)
+
+A **segment** is a maximal interval with the same state and attributes. Every metric below is a
+sum or scan over segments; equivalently, over instants.
+
+## 2. Metrics
+
+### Time
+
+| metric | definition |
+|---|---|
+| `active_ms` | duration of `active` + `excluded` instants |
+| `excluded_ms` | duration of `excluded` instants (no detail is kept about them) |
+| `idle_ms`, `locked_ms`, `asleep_ms` | duration of instants in that state |
+| `per_app_ms[app]` | duration of `active` instants attributed to `app` |
+| `per_doc_ms[doc]` | duration of `active` instants attributed to `doc` (instants without a doc are not listed) |
+| `per_domain_ms[domain]` | duration of `active` instants attributed to `domain` |
+
+So `sum(per_app_ms) = active_ms - excluded_ms`.
+
+### Switches
+
+- Each `active` or `excluded` instant has an **app identity**: its app id, or the single value
+  `excluded` for every excluded instant.
+- A **switch** happens at instant `t` when the instant just before `t` and the instant at `t` are
+  both `active` or `excluded` and their app identities differ. A change across idle, locked,
+  asleep or untracked time is not a switch.
+- `switches`: the number of switches with `from < t < to`.
+- `switches_by_hour[weekday][hour]`: switches counted by the local weekday (Monday = 0) and hour of
+  `t`.
+- `switches_per_active_hour = switches / (active_ms / 3 600 000)`, for display; 0 when
+  `active_ms = 0`.
+
+### Focus blocks
+
+An instant is **in document D** when it is `active` and attributed to doc `D`.
+
+Blocks are found by one scan forward through the range:
+
+1. Find the first instant at or after the scan position that is in some document. Call it `s`
+   and its document `D`. If there is none, stop.
+2. Let `e` be the end of the run of instants in `D` that starts at `s`.
+3. Look at the **interruption** after `e`: the time from `e` to the next instant in `D`, `n`.
+   If `n` exists, `n - e` is under the interruption limit, and no instant in `[e, n)` is
+   `locked` or `asleep`, the block continues: set `e` to the end of the run in `D` starting at `n`
+   and repeat this step. Otherwise the block is `[s, e)` for document `D`.
+4. Continue the scan from `e`.
+
+Interruptions can be anything that is not `D`: another document or app, idle time, excluded or
+untracked time. Locking or sleeping always ends a block.
+
+| metric | definition |
+|---|---|
+| block `focus_ms` | duration of instants in `D` within `[s, e)` (interruptions don't count) |
+| `focus_blocks` | blocks with `focus_ms` at least the shortest-block setting, in time order |
+| `longest_focus` | the block with the largest `focus_ms` among *all* blocks; on a tie, the earliest |
+
+### Rhythm
+
+| metric | definition |
+|---|---|
+| `active_by_hour[weekday][hour]` | `active_ms` split by local weekday (Monday = 0) and local hour; the matrix sums to `active_ms`. This feeds the heatmap |
+| `active_by_day[date]` | `active_ms` split by local calendar date |
+| `after_hours_ms` | the part of `active_ms` outside working hours: all of a non-working day, and before the start or from the end of the working hours on a working day |
+
+### Contexts
+
+Contexts arrive in I5. The table and the query exist now and stay empty by default.
+
+- A context has rules of three kinds: `doc_prefix` (doc id starts with the pattern), `domain`
+  (domain equals the pattern or ends with `.` + pattern) and `app` (app id equals the pattern).
+- For each `active` instant: the longest matching `doc_prefix` rule wins; otherwise the longest
+  matching `domain` rule; otherwise a matching `app` rule; otherwise the instant is unassigned.
+- `per_context_ms[context]` and `unassigned_ms`; they sum to `active_ms - excluded_ms`.
+
+## Notes for later sessions
+
+- Real watchers send heartbeats about once a second, so every boundary carries up to a second of
+  sampling error. Fixtures align everything to whole seconds, so replay is exact.
+- The time-zone provider is asked for the offset at each instant, so a DST change inside a range
+  is handled. Travel is not modelled yet.
+- Focus is per document. A developer moving between files of one repository breaks blocks; I5's
+  contexts are the place to add "focus per context".

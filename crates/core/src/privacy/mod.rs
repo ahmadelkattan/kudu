@@ -1,0 +1,344 @@
+//! Privacy rules applied to every observation before anything is stored: exclusions,
+//! redaction and URL normalisation. See `docs/EVENTS.md#privacy`.
+
+pub mod defaults;
+pub mod redact;
+pub mod url;
+
+use crate::model::EventData;
+use solo_capture::{AfkObs, Observation};
+use std::collections::HashSet;
+
+pub use redact::redact;
+pub use url::{normalize_url, NormUrl};
+
+/// The stable form of an app id: ASCII-lowercased and trimmed.
+pub fn normalize_app_id(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DomainRule {
+    /// `d`: the host is `d` or a subdomain of it.
+    Suffix(String),
+    /// `*.d`: a subdomain of `d` (for top-level domains).
+    Subdomain(String),
+    /// `d.*`: the host's first label is `d`.
+    FirstLabel(String),
+}
+
+impl DomainRule {
+    fn parse(rule: &str) -> Option<DomainRule> {
+        let r = rule.trim().trim_end_matches('.').to_ascii_lowercase();
+        let r = r.strip_prefix("www.").map(str::to_string).unwrap_or(r);
+        if let Some(d) = r.strip_prefix("*.") {
+            return (!d.is_empty()).then(|| DomainRule::Subdomain(d.to_string()));
+        }
+        if let Some(d) = r.strip_suffix(".*") {
+            return (!d.is_empty()).then(|| DomainRule::FirstLabel(d.to_string()));
+        }
+        (!r.is_empty()).then_some(DomainRule::Suffix(r))
+    }
+
+    fn matches(&self, host: &str) -> bool {
+        fn subdomain_of(host: &str, d: &str) -> bool {
+            host.len() > d.len() + 1
+                && host.ends_with(d)
+                && host.as_bytes()[host.len() - d.len() - 1] == b'.'
+        }
+        match self {
+            DomainRule::Suffix(d) => host == d || subdomain_of(host, d),
+            DomainRule::Subdomain(d) => subdomain_of(host, d),
+            DomainRule::FirstLabel(d) => {
+                host.len() > d.len() + 1
+                    && host.starts_with(d.as_str())
+                    && host.as_bytes()[d.len()] == b'.'
+            }
+        }
+    }
+}
+
+/// The exclusion lists in force: defaults plus the user's additions.
+#[derive(Clone, Debug)]
+pub struct Policy {
+    excluded_apps: HashSet<String>,
+    domain_rules: Vec<DomainRule>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Policy::new::<&str, &str>(&[], &[])
+    }
+}
+
+impl Policy {
+    /// The default lists plus `user_apps` and `user_domains`.
+    pub fn new<A: AsRef<str>, D: AsRef<str>>(user_apps: &[A], user_domains: &[D]) -> Policy {
+        let excluded_apps = defaults::EXCLUDED_APPS
+            .iter()
+            .copied()
+            .chain(user_apps.iter().map(AsRef::as_ref))
+            .map(normalize_app_id)
+            .filter(|a| !a.is_empty())
+            .collect();
+        let domain_rules = defaults::EXCLUDED_DOMAINS
+            .iter()
+            .copied()
+            .chain(user_domains.iter().map(AsRef::as_ref))
+            .filter_map(DomainRule::parse)
+            .collect();
+        Policy {
+            excluded_apps,
+            domain_rules,
+        }
+    }
+
+    pub fn app_excluded(&self, app_id: &str) -> bool {
+        self.excluded_apps.contains(&normalize_app_id(app_id))
+    }
+
+    /// `host` is a lowercase host name.
+    pub fn host_excluded(&self, host: &str) -> bool {
+        self.domain_rules.iter().any(|r| r.matches(host))
+    }
+
+    fn url_excluded(&self, url: &Option<NormUrl>) -> bool {
+        url.as_ref()
+            .and_then(|u| u.host.as_deref())
+            .is_some_and(|h| self.host_excluded(h))
+    }
+
+    /// Turns an observation into the data that may be stored.
+    pub fn sanitize(&self, obs: &Observation) -> EventData {
+        match obs {
+            Observation::App(a) => {
+                let app_id = normalize_app_id(&a.app_id);
+                if self.excluded_apps.contains(&app_id) {
+                    return EventData::Excluded;
+                }
+                EventData::App {
+                    app_id,
+                    app_name: a.app_name.trim().to_string(),
+                }
+            }
+            Observation::Window(w) => {
+                let app_id = normalize_app_id(&w.app_id);
+                if w.private || self.excluded_apps.contains(&app_id) {
+                    return EventData::Excluded;
+                }
+                let url = w.url.as_deref().and_then(normalize_url);
+                if self.url_excluded(&url) {
+                    return EventData::Excluded;
+                }
+                let path = w.path.as_deref().map(str::trim).filter(|p| !p.is_empty());
+                let doc = match path {
+                    Some(p) => Some(redact(p).into_owned()),
+                    None => url.as_ref().map(|u| u.url.clone()),
+                };
+                let (url, domain) = match url {
+                    Some(u) => (Some(u.url), u.domain),
+                    None => (None, None),
+                };
+                EventData::Window {
+                    app_id,
+                    title: redact(&w.title).into_owned(),
+                    doc,
+                    url,
+                    domain,
+                    edited: w.edited,
+                    untitled: w.untitled,
+                }
+            }
+            Observation::Afk { status } => EventData::Afk {
+                idle: *status == AfkObs::Idle,
+            },
+            Observation::Browser(b) => {
+                if b.private {
+                    return EventData::Excluded;
+                }
+                let url = normalize_url(&b.url);
+                if self.url_excluded(&url) {
+                    return EventData::Excluded;
+                }
+                let (url, domain) = match url {
+                    Some(u) => (u.url, u.domain),
+                    None => (String::new(), None),
+                };
+                EventData::Browser {
+                    url,
+                    domain,
+                    title: redact(&b.title).into_owned(),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solo_capture::{AppObs, BrowserObs, WindowObs};
+
+    fn window(app: &str, title: &str, url: Option<&str>, private: bool) -> Observation {
+        Observation::Window(WindowObs {
+            app_id: app.into(),
+            title: title.into(),
+            path: None,
+            url: url.map(Into::into),
+            edited: false,
+            untitled: false,
+            private,
+        })
+    }
+
+    #[test]
+    fn password_managers_are_excluded_by_id_in_any_case() {
+        let p = Policy::default();
+        for id in [
+            "com.1password.1password",
+            "COM.1Password.1Password",
+            "Bitwarden.exe",
+            " com.apple.keychainaccess ",
+        ] {
+            let obs = Observation::App(AppObs {
+                app_id: id.into(),
+                app_name: "x".into(),
+            });
+            assert_eq!(p.sanitize(&obs), EventData::Excluded, "{id}");
+            assert_eq!(
+                p.sanitize(&window(id, "PLANTED secret", None, false)),
+                EventData::Excluded
+            );
+        }
+        let obs = Observation::App(AppObs {
+            app_id: "com.google.Chrome".into(),
+            app_name: "Chrome".into(),
+        });
+        assert_eq!(
+            p.sanitize(&obs),
+            EventData::App {
+                app_id: "com.google.chrome".into(),
+                app_name: "Chrome".into()
+            }
+        );
+    }
+
+    #[test]
+    fn domain_rules() {
+        let p = Policy::new(
+            &["com.example.diary"],
+            &["therapy-notes.example", "*.internal", "portal.*"],
+        );
+        for host in [
+            "chase.com",
+            "secure.chase.com",
+            "www.chase.com",
+            "my.online.bank",
+            "mychart.examplehealth.org",
+            "therapy-notes.example",
+            "x.therapy-notes.example",
+            "a.internal",
+            "portal.anything.org",
+        ] {
+            assert!(p.host_excluded(host), "{host} should be excluded");
+        }
+        for host in [
+            "notchase.com",
+            "chase.com.evil.org",
+            "bank",
+            "online.bankx",
+            "mychartx.org",
+            "internal",
+            "github.com",
+        ] {
+            assert!(!p.host_excluded(host), "{host} should not be excluded");
+        }
+        assert!(p.app_excluded("COM.EXAMPLE.DIARY"));
+    }
+
+    #[test]
+    fn private_and_excluded_domains_become_excluded() {
+        let p = Policy::default();
+        assert_eq!(
+            p.sanitize(&window(
+                "com.google.chrome",
+                "t",
+                Some("https://github.com"),
+                true
+            )),
+            EventData::Excluded
+        );
+        assert_eq!(
+            p.sanitize(&window(
+                "com.google.chrome",
+                "Chase PLANTED",
+                Some("https://secure.chase.com/web"),
+                false
+            )),
+            EventData::Excluded
+        );
+        let tab = |url: &str, private| {
+            Observation::Browser(BrowserObs {
+                url: url.into(),
+                title: "PLANTED".into(),
+                private,
+            })
+        };
+        assert_eq!(
+            p.sanitize(&tab("https://github.com/x", true)),
+            EventData::Excluded
+        );
+        assert_eq!(
+            p.sanitize(&tab("https://user:pw@WWW.CHASE.COM/x", false)),
+            EventData::Excluded
+        );
+    }
+
+    #[test]
+    fn windows_are_normalised_and_redacted() {
+        let p = Policy::default();
+        let obs = Observation::Window(WindowObs {
+            app_id: "com.google.Chrome".into(),
+            title: "Inbox - jane.doe@example.com - Gmail".into(),
+            path: None,
+            url: Some("https://mail.google.com/mail/u/0/?tab=rm#inbox".into()),
+            edited: true,
+            untitled: false,
+            private: false,
+        });
+        assert_eq!(
+            p.sanitize(&obs),
+            EventData::Window {
+                app_id: "com.google.chrome".into(),
+                title: "Inbox - [email] - Gmail".into(),
+                doc: Some("https://mail.google.com/mail/u/0/".into()),
+                url: Some("https://mail.google.com/mail/u/0/".into()),
+                domain: Some("mail.google.com".into()),
+                edited: true,
+                untitled: false,
+            }
+        );
+        let obs = Observation::Window(WindowObs {
+            app_id: "EXCEL.EXE".into(),
+            title: "Statement 123456789012.xlsx - Excel".into(),
+            path: Some(r"C:\Users\alex\Documents\Statement 123456789012.xlsx".into()),
+            url: None,
+            edited: false,
+            untitled: false,
+            private: false,
+        });
+        match p.sanitize(&obs) {
+            EventData::Window {
+                app_id, title, doc, ..
+            } => {
+                assert_eq!(app_id, "excel.exe");
+                assert_eq!(title, "Statement [number].xlsx - Excel");
+                assert_eq!(
+                    doc.as_deref(),
+                    Some(r"C:\Users\alex\Documents\Statement [number].xlsx")
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

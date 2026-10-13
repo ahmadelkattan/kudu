@@ -1,0 +1,34 @@
+# Build output
+/target/
+
+# Environment files (keep the example)
+.env*
+!.env.example
+
+# macOS
+.DS_Store
+
+# Databases and their companions: never commit personal data
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Key material
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Model files (llama.cpp and friends, from I5)
+*.gguf
+*.ggml
+*.safetensors
+*.onnx
+*.mlmodel
+*.mlpackage/
+/models/

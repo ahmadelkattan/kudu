@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/capture", "crates/fixtures"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+solo-capture = { path = "crates/capture" }
+solo-core = { path = "crates/core" }
+solo-fixtures = { path = "crates/fixtures" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Third-party C code (SQLCipher, OpenSSL) and crypto are slow at -O0; tests replay
+# millions of heartbeats, so optimise dependencies even in dev/test builds.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

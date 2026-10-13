@@ -1,0 +1,4 @@
+[env]
+# Every binary must run on macOS 12 Monterey; the C code (SQLCipher, OpenSSL) built by
+# build scripts otherwise targets the SDK's own macOS version.
+MACOSX_DEPLOYMENT_TARGET = "12.0"

@@ -1,0 +1,150 @@
+//! Default exclusion lists. Matching is on lowercase app ids and lowercase hosts.
+//!
+//! Apps: password managers, keychains and authenticators, by macOS bundle id and Windows
+//! executable name. Domains: banks, payment and brokerage sites, and health portals. The user
+//! adds their own on top; nothing here can be switched off one entry at a time yet (I6).
+
+/// Stable app ids that are never recorded.
+pub const EXCLUDED_APPS: &[&str] = &[
+    // 1Password
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.agilebits.onepassword-osx",
+    "com.agilebits.onepassword4",
+    "1password.exe",
+    // Bitwarden
+    "com.bitwarden.desktop",
+    "bitwarden.exe",
+    // KeePass family
+    "org.keepassxc.keepassxc",
+    "keepassxc.exe",
+    "keepass.exe",
+    "com.hicknhacksoftware.macpass",
+    "com.markmcguill.strongbox.mac",
+    "com.markmcguill.strongbox",
+    // Apple
+    "com.apple.keychainaccess",
+    "com.apple.passwords",
+    // Dashlane
+    "com.dashlane.dashlanephonefinal",
+    "com.dashlane.dashlane",
+    "dashlane.exe",
+    // LastPass
+    "com.lastpass.lastpassmacdesktop",
+    "com.lastpass.lastpass",
+    "lastpass.exe",
+    // Others
+    "in.sinew.enpass-desktop",
+    "enpass.exe",
+    "com.nordsec.nordpass",
+    "nordpass.exe",
+    "com.siber.roboform",
+    "roboform.exe",
+    "me.proton.pass.electron",
+    "proton pass.exe",
+    "com.keepersecurity.passwordmanager",
+    "keeperpasswordmanager.exe",
+    "com.outercorner.secrets",
+    // Authenticators and key managers
+    "com.authy.authy-mac",
+    "authy desktop.exe",
+    "com.yubico.yubioath",
+    "org.gpgtools.gpgkeychain",
+    "kleopatra.exe",
+];
+
+/// Domain rules that are never recorded. `d` matches `d` and its subdomains, `*.d` matches
+/// subdomains of a top-level domain, `d.*` matches hosts whose first label is `d`.
+pub const EXCLUDED_DOMAINS: &[&str] = &[
+    // Whole top-level domains for banks
+    "*.bank",
+    // United States
+    "chase.com",
+    "bankofamerica.com",
+    "wellsfargo.com",
+    "citi.com",
+    "citibank.com",
+    "capitalone.com",
+    "usbank.com",
+    "pnc.com",
+    "truist.com",
+    "ally.com",
+    "discover.com",
+    "americanexpress.com",
+    "schwab.com",
+    "fidelity.com",
+    "vanguard.com",
+    "etrade.com",
+    "robinhood.com",
+    "interactivebrokers.com",
+    "sofi.com",
+    "chime.com",
+    "navyfederal.org",
+    // Payments and money transfer
+    "paypal.com",
+    "venmo.com",
+    "wise.com",
+    "revolut.com",
+    "coinbase.com",
+    "kraken.com",
+    "binance.com",
+    // United Kingdom and Europe
+    "monzo.com",
+    "starlingbank.com",
+    "barclays.co.uk",
+    "hsbc.com",
+    "hsbc.co.uk",
+    "lloydsbank.com",
+    "natwest.com",
+    "santander.co.uk",
+    "nationwide.co.uk",
+    "n26.com",
+    "ing.com",
+    "bunq.com",
+    "deutsche-bank.de",
+    "commerzbank.de",
+    "bnpparibas.com",
+    "*.bnpparibas",
+    "credit-agricole.fr",
+    "societegenerale.fr",
+    "ubs.com",
+    // Canada and Australia
+    "rbc.com",
+    "rbcroyalbank.com",
+    "td.com",
+    "scotiabank.com",
+    "bmo.com",
+    "cibc.com",
+    "commbank.com.au",
+    "westpac.com.au",
+    "anz.com.au",
+    "nab.com.au",
+    // Middle East and Africa
+    "nbe.com.eg",
+    "cibeg.com",
+    "banquemisr.com",
+    "emiratesnbd.com",
+    "bankfab.com",
+    "adcb.com",
+    "mashreq.com",
+    "alrajhibank.com.sa",
+    "qnb.com",
+    // Health portals and services
+    "mychart.*",
+    "healthcare.gov",
+    "kp.org",
+    "kaiserpermanente.org",
+    "myhealth.va.gov",
+    "nhs.uk",
+    "labcorp.com",
+    "questdiagnostics.com",
+    "zocdoc.com",
+    "teladoc.com",
+    "onemedical.com",
+    "betterhelp.com",
+    "talkspace.com",
+    "goodrx.com",
+    "23andme.com",
+    "patient.info",
+    "followmyhealth.com",
+];
