@@ -229,15 +229,26 @@ pub fn contains(hay: &[u8], needle: &str) -> bool {
 
 pub mod mac {
     //! Activation and permission checks. None of these can show a dialog.
-    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
     use objc2_foundation::NSString;
     use std::time::Duration;
 
+    /// The frontmost app's bundle id, asked of LaunchServices each time. (`NSWorkspace`'s
+    /// `frontmostApplication` only updates on the main thread's run loop, which a test thread
+    /// doesn't run: it would keep answering with the app that was in front at first use.)
     pub fn frontmost() -> Option<String> {
-        NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .and_then(|a| a.bundleIdentifier())
-            .map(|s| s.to_string())
+        let asn = std::process::Command::new("/usr/bin/lsappinfo")
+            .arg("front")
+            .output()
+            .ok()?;
+        let asn = String::from_utf8_lossy(&asn.stdout).trim().to_string();
+        let out = std::process::Command::new("/usr/bin/lsappinfo")
+            .args(["info", "-only", "bundleid", &asn])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let id = text.split('"').nth(3)?.to_string();
+        (!id.is_empty()).then_some(id)
     }
 
     pub fn running(bundle_id: &str) -> Vec<i32> {

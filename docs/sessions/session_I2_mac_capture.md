@@ -69,7 +69,7 @@ named tests failed. **Final run: 43/43 caught** (20 new for I2). I1's 23 are all
 |---|---|---|---|
 | 1 | **App switches** (`e2e_1`): TextEdit, Finder, Preview and Chrome activated in turn, twice | **pass**: every switch landed with the right bundle id; latencies 13–47 ms, and 1.03 s for the very first (the daemon's first look) | it asserts each arrives within 2 s and is stored |
 | 2 | **Document state in TextEdit**, and Preview with a PDF (`e2e_2`) | **skipped: no Accessibility** for the terminal, and Automation of TextEdit and Preview never approved. The same states are **proven in-process** on real NSDocument windows (`appkit_live`: untitled → edited → saved path → edited → closed) | caught: the close button ignored; untitled ignoring `AXDocument` |
-| 3 | **Excluded app** (`e2e_3`): Keychain Access frontmost | **failed once, not re-run**: Keychain Access didn't come to the front within 3 s while someone was using the Mac (the activation now retries five times). What the test checks: no stored event names it, no byte of the file (pages, WAL, raw) holds "keychain", its time is one excluded event. The planted *window title* part needs Accessibility (without it nothing reads titles at all); in-process, an excluded app's planted title is never read nor stored | caught: excluded apps recorded (I1); the watcher reading excluded windows |
+| 3 | **Excluded app** (`e2e_3`): Keychain Access frontmost | **pass** (after a fix to the test): the first two runs failed with "Keychain Access never came to the front", but the test was wrong, not the app: it asked `NSWorkspace` for the frontmost app from a thread with no run loop, which keeps answering with the app that was in front at first use. It now asks LaunchServices (`lsappinfo`). Checked: no stored event names it, no byte of the file (pages, WAL, raw) holds "keychain", its time is one excluded event. The planted *window title* part needs Accessibility (without it nothing reads titles at all); in-process, an excluded app's planted title is never read nor stored | caught: excluded apps recorded (I1); the watcher reading excluded windows |
 | 4 | **Browsers fail closed** (`e2e_4`, core `privacy.rs`): a page with a planted title and path in a separate Chrome instance; Safari and Chrome windows with planted titles and URLs into the store | **pass**: Chrome's time is recorded (≥ 4 s), the planted title and URL are in no decrypted page, WAL frame or raw byte, nor in the probe. Core: with no extension, no window title, URL or path of a browser lands, and a non-browser title in the same run proves the scans see titles | caught: browser windows keeping their page; the watcher reading browser windows |
 | 5 | **Redaction live** (`e2e_5`): a file whose name holds an email and a card number | **skipped** (no Accessibility, no Automation of TextEdit). **Proven in-process**: the saved NSDocument's path and title land as `report [email] [number].txt`, and neither planted string is in the file | caught: no redaction (I1) |
 | 6 | **Lock and sleep, injected** (`e2e_6`, `appkit_live`, unit tests) | **pass**: posted lock (the daemon's test-only names, same handler); nothing covers any instant inside the lock; one locked interval spans it; TextEdit recorded again after the unlock. Sleep and wake through the watcher's own handler (`macos::post(MacEvent::WillSleep)`) in `appkit_live`: asleep time recorded, nothing during it | caught: the watcher sending while locked; the lock state at start ignored; recording while locked (I1) |
@@ -81,11 +81,14 @@ named tests failed. **Final run: 43/43 caught** (20 new for I2). I1's 23 are all
 
 ### Also proven
 
-- **The in-process AppKit test** (`appkit_live`): passed on its full run (27 window reads, 7 AX
-  notifications received, excluded 1.9 s, locked 2.8 s, asleep 1.0 s, no planted string in any
-  byte). A later run inside `e2e-macos.sh` failed at "after typing" while someone was using the
-  Mac and the focus moved; each step now waits for its state (up to 6 s, keeping the test in
-  front) and says what was frontmost if it fails. Not re-run since.
+- **The in-process AppKit test** (`appkit_live`): passed (27 window reads, 7 AX notifications
+  received, excluded 1.9 s, locked 2.8 s, asleep 1.0 s, no planted string in any byte). One
+  run inside `e2e-macos.sh` failed at "after typing" while someone was using the Mac and the
+  focus moved; each step now waits for its state (up to 6 s, keeping the test in front). The
+  final run, with the Mac left alone: pass (17 window reads, 7 notifications).
+- **The final e2e run**, with the Mac left alone: tests 1, 4, 6, 7 and 8 pass again (app
+  switches 9–308 ms; `kill -9` restarted 2.06 s later, 2.6 s lost), 2 and 5 skip for
+  Accessibility, and 3 passes once fixed (above).
 - **The watcher's design, with a fake OS** (`capture-macos/src/core.rs`, 9 tests): what's sent at
   start (the lock state from the session, the app, its window, idle); nothing sent and nothing
   read while locked or asleep; a missed unlock caught from the session within 30 ticks;
