@@ -225,3 +225,82 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
         );
     }
 }
+
+/// Browsers fail closed (I2): with no extension reporting the page, a browser window's title,
+/// URL and path never land, not even redacted, while the time still counts under the browser.
+/// A non-browser window in the same run proves the scans can see window titles.
+#[test]
+fn browser_windows_fail_closed_without_the_extension() {
+    const BROWSER_PLANTED: &[&str] = &[
+        "PLANTED-SAFARI-title",
+        "PLANTED-CHROME-title",
+        "planted-safari.example",
+        "planted-chrome.example",
+        "PLANTED-path",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b.db");
+    let key = Key::generate().unwrap();
+    let mut rec = Recorder::new(Store::open_with_key(&path, &key).unwrap()).unwrap();
+    let steps: [(&str, &str, Option<&str>); 3] = [
+        (
+            "com.apple.Safari",
+            "PLANTED-SAFARI-title - Statement",
+            Some("https://planted-safari.example/PLANTED-path"),
+        ),
+        ("com.apple.TextEdit", "notes PLANTED-OK.txt", None),
+        (
+            "com.google.Chrome",
+            "PLANTED-CHROME-title",
+            Some("https://www.planted-chrome.example/a"),
+        ),
+    ];
+    let mut ts = T0;
+    for (app, title, url) in steps {
+        for _ in 0..60 {
+            rec.signal(&app_hb(ts, app)).unwrap();
+            rec.signal(&window_hb(ts, app, title, url, false)).unwrap();
+            ts += 1000;
+        }
+        rec.flush().unwrap();
+    }
+    rec.signal(&app_hb(ts, "com.apple.TextEdit")).unwrap();
+    let store = rec.into_store().unwrap();
+
+    let m = metrics::compute(
+        &store,
+        HOST,
+        T0,
+        ts + 1,
+        &MetricsConfig::default(),
+        &FixedOffset::UTC,
+    )
+    .unwrap();
+    assert_eq!(m.excluded_ms, 0, "a hidden page is not excluded time");
+    assert_eq!(m.per_app_ms.get("com.apple.safari"), Some(&60_000));
+    assert_eq!(m.per_app_ms.get("com.google.chrome"), Some(&60_000));
+    assert!(m.per_doc_ms.is_empty(), "{:?}", m.per_doc_ms);
+    assert!(m.per_domain_ms.is_empty(), "{:?}", m.per_domain_ms);
+    let segs = metrics::timeline(&store, HOST, T0, ts + 1).unwrap();
+    let safari = segs
+        .iter()
+        .find(|s| s.app.as_deref() == Some("com.apple.safari"))
+        .unwrap();
+    assert_eq!(safari.title.as_deref(), Some(""));
+    assert_eq!(safari.doc, None);
+
+    let decrypted_live = [decrypted_db(&path, &key), decrypted_wal(&path, &key)].concat();
+    store.checkpoint().unwrap();
+    for (name, bytes) in [("before checkpoint", decrypted_live.clone())]
+        .into_iter()
+        .chain(every_byte(&path, &key))
+    {
+        for p in BROWSER_PLANTED {
+            assert!(!contains(&bytes, p), "planted {p:?} found in {name}");
+        }
+    }
+    assert!(
+        contains(&decrypted_live, "notes PLANTED-OK.txt"),
+        "the scan must see an ordinary window title"
+    );
+}

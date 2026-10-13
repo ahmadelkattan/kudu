@@ -1,6 +1,7 @@
-//! `solo`: a dev CLI. Ingest a synthetic persona week, inspect its metrics and timeline,
-//! compare against the fixture's answer key, and exercise the store's delete/export/wipe/
-//! pause/retention operations. See the README's "Run the CLI on a fixture" section.
+//! `solo`: one binary for everything. `solo daemon` is the always-on recorder; every other
+//! command is the CLI. While a daemon owns the store, the CLI talks to it through its local
+//! socket and never opens the store itself; with no daemon running it opens the store directly.
+//! The fixture commands (`ingest`, `fixture`, `key`) are for development; see the README.
 
 mod compare;
 mod render;
@@ -8,13 +9,17 @@ mod zone;
 
 use clap::{Parser, Subcommand};
 use solo_core::key::{DevFileKeyProvider, KeyProvider, KeychainKeyProvider};
-use solo_core::metrics::{self, MetricsConfig};
+use solo_core::metrics::{self, Metrics, MetricsConfig};
 use solo_core::recorder::{self, Recorder};
+use solo_core::segments::Segment;
 use solo_core::store::Store;
 use solo_core::time::{
     local, local_midnight, Date, FixedOffset, TimeZone, WorkingHours, HOUR_MS, MINUTE_MS,
 };
 use solo_core::Ms;
+use solo_daemon::lock::{self, StoreLock};
+use solo_daemon::paths::{self, Paths};
+use solo_daemon::proto::{Request, Response, SettingsReport, StatusReport};
 use solo_fixtures::{week, PersonaId, Settings, Week, DEFAULT_SEED};
 use std::error::Error;
 use std::path::PathBuf;
@@ -23,13 +28,13 @@ use zone::{now_ms, LocalZone};
 type CliResult<T> = Result<T, Box<dyn Error>>;
 
 const SETTING_UTC_OFFSET_MIN: &str = "utc_offset_min";
-const SETTING_METRICS_CONFIG: &str = "metrics_config";
+const SETTING_METRICS_CONFIG: &str = solo_daemon::service::SETTING_METRICS_CONFIG;
 
 #[derive(Parser)]
 #[command(
     name = "solo",
     version,
-    about = "solo dev CLI: ingest a fixture, inspect metrics and the timeline, manage the store"
+    about = "solo: a local, private record of how you work. `solo daemon` records; the rest reads and manages it."
 )]
 struct Cli {
     /// Path to the encrypted database. Default: the OS data directory.
@@ -38,7 +43,10 @@ struct Cli {
     /// A plain-hex key file to use instead of the OS key store. Development only.
     #[arg(long, env = "SOLO_DEV_KEY_FILE", global = true)]
     dev_key_file: Option<PathBuf>,
-    /// The host to report on. Default: the most recently active host in the store.
+    /// The OS key store account that holds this store's key.
+    #[arg(long, global = true, default_value = "default", hide = true)]
+    keychain_account: String,
+    /// The host to report on. Default: the daemon's own, or the most recently active one.
     #[arg(long, global = true)]
     host: Option<String>,
     #[command(subcommand)]
@@ -47,6 +55,46 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run the recorder (the login item runs this). Stops cleanly on SIGTERM or Ctrl-C.
+    Daemon {
+        /// Also observe the test-only lock notifications (end-to-end tests).
+        #[arg(long, hide = true)]
+        test_notifications: bool,
+        /// Flush interval in milliseconds (default 5000).
+        #[arg(long, hide = true, default_value_t = 5000)]
+        flush_every_ms: i64,
+    },
+    /// Install the daemon as a login item (a LaunchAgent) and start it.
+    Install {
+        #[arg(long, hide = true, default_value = solo_daemon_label())]
+        label: String,
+        /// Allow installing a binary that isn't inside Solo Dev.app (tests).
+        #[arg(long, hide = true)]
+        allow_unbundled: bool,
+        /// Where launchd writes the daemon's log. Default: ~/Library/Logs/solo/daemon.log.
+        #[arg(long, hide = true)]
+        log: Option<PathBuf>,
+        /// Pass --test-notifications to the daemon (tests).
+        #[arg(long, hide = true)]
+        test_notifications: bool,
+    },
+    /// Stop the daemon and remove the login item. Your data stays (`solo wipe` removes it).
+    Uninstall {
+        #[arg(long, hide = true, default_value = solo_daemon_label())]
+        label: String,
+    },
+    /// Show events live, as the daemon records them (after the privacy rules).
+    Probe {
+        /// Also show heartbeats that only extended an event.
+        #[arg(long)]
+        all: bool,
+        /// One JSON object per line.
+        #[arg(long)]
+        json: bool,
+        /// Stop after this many seconds.
+        #[arg(long)]
+        seconds: Option<u64>,
+    },
     /// Feed a synthetic persona week's signals into the store.
     Ingest {
         #[arg(long)]
@@ -72,7 +120,7 @@ enum Command {
     },
     /// Print every metric for a range.
     Metrics {
-        /// One local day, YYYY-MM-DD.
+        /// One local day, YYYY-MM-DD, or `today`.
         #[arg(long)]
         day: Option<String>,
         /// First local day, YYYY-MM-DD (with --to).
@@ -89,6 +137,7 @@ enum Command {
     },
     /// Print one day's timeline, segment by segment.
     Timeline {
+        /// YYYY-MM-DD or `today`.
         #[arg(long)]
         day: Option<String>,
         #[arg(long)]
@@ -126,8 +175,11 @@ enum Command {
     },
     /// Resume recording after a pause.
     Resume,
-    /// Print the store's status.
-    Status,
+    /// Print the daemon's and the store's status.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Add an app or a domain to the user's exclusions.
     Exclude {
         #[arg(long)]
@@ -146,7 +198,14 @@ enum Command {
     Prune,
 }
 
+const fn solo_daemon_label() -> &'static str {
+    "app.solo.dev"
+}
+
 fn main() {
+    // Files solo creates (the database and its WAL, exports) are readable by the user only.
+    #[cfg(unix)]
+    solo_daemon::run::private_umask();
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);
@@ -156,6 +215,24 @@ fn main() {
 fn run() -> CliResult<()> {
     let cli = Cli::parse();
     match &cli.command {
+        Command::Daemon {
+            test_notifications,
+            flush_every_ms,
+        } => cmd_daemon(&cli, *test_notifications, *flush_every_ms),
+        Command::Install {
+            label,
+            allow_unbundled,
+            log,
+            test_notifications,
+        } => cmd_install(
+            &cli,
+            label,
+            *allow_unbundled,
+            log.clone(),
+            *test_notifications,
+        ),
+        Command::Uninstall { label } => cmd_uninstall(label),
+        Command::Probe { all, json, seconds } => cmd_probe(&cli, *all, *json, *seconds),
         Command::Ingest { persona, seed } => cmd_ingest(&cli, persona, *seed),
         Command::Fixture { persona, seed, out } => cmd_fixture(persona, *seed, out.clone()),
         Command::Key { persona, seed } => {
@@ -183,7 +260,7 @@ fn run() -> CliResult<()> {
         Command::Wipe { yes } => cmd_wipe(&cli, *yes),
         Command::Pause { minutes } => cmd_pause(&cli, *minutes),
         Command::Resume => cmd_resume(&cli),
-        Command::Status => cmd_status(&cli),
+        Command::Status { json } => cmd_status(&cli, *json),
         Command::Exclude { app, domain } => cmd_exclude(&cli, app.clone(), domain.clone()),
         Command::Retention { days, off } => cmd_retention(&cli, *days, *off),
         Command::Prune => cmd_prune(&cli),
@@ -191,54 +268,105 @@ fn run() -> CliResult<()> {
 }
 
 // ---------------------------------------------------------------------------------------
-// Shared setup: the database path, the key provider, the store, the host and the time zone.
-
-fn default_db_path() -> CliResult<PathBuf> {
-    if cfg!(target_os = "macos") {
-        let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
-        Ok(PathBuf::from(home).join("Library/Application Support/solo/solo.db"))
-    } else if cfg!(target_os = "windows") {
-        let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA is not set")?;
-        Ok(PathBuf::from(appdata).join("solo").join("solo.db"))
-    } else if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        Ok(PathBuf::from(xdg).join("solo").join("solo.db"))
-    } else {
-        let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
-        Ok(PathBuf::from(home).join(".local/share/solo/solo.db"))
-    }
-}
+// Shared setup: the database path, the key provider, the daemon or the store, the host and
+// the time zone.
 
 fn db_path(cli: &Cli) -> CliResult<PathBuf> {
     match &cli.db {
         Some(p) => Ok(p.clone()),
-        None => default_db_path(),
+        None => Ok(paths::default_db()?),
     }
 }
 
-/// The key provider for this run. Prints the dev-key-file warning once, here, since every
-/// command calls this exactly once.
-fn key_provider(cli: &Cli) -> Box<dyn KeyProvider> {
+fn store_paths(cli: &Cli) -> CliResult<Paths> {
+    Ok(Paths::for_db(&db_path(cli)?))
+}
+
+/// The key provider for this run. Prints the dev-key-file warning once, here.
+fn key_provider(cli: &Cli) -> Box<dyn KeyProvider + Send> {
     match &cli.dev_key_file {
         Some(path) => {
             eprintln!("using a dev key file; never for real data");
             Box::new(DevFileKeyProvider::new(path.clone()))
         }
-        None => Box::new(KeychainKeyProvider::new("default")),
+        None => Box::new(KeychainKeyProvider::new(cli.keychain_account.clone())),
     }
 }
 
-fn open_store(cli: &Cli) -> CliResult<Store> {
-    let path = db_path(cli)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+/// The store, opened directly, with the lock that keeps a daemon from opening it meanwhile.
+struct Direct {
+    store: Store,
+    _lock: StoreLock,
+}
+
+/// How a command reaches the data: through the daemon, or directly.
+enum Access {
+    #[cfg(unix)]
+    Daemon(solo_daemon::client::Client),
+    Direct(Box<Direct>),
+}
+
+fn open_direct(cli: &Cli) -> CliResult<Direct> {
+    let paths = store_paths(cli)?;
+    std::fs::create_dir_all(&paths.dir)?;
+    let lock = lock::try_lock(&paths.lock)?.ok_or(
+        "a solo daemon holds this store but isn't answering on its socket; check `solo status` or its log",
+    )?;
     let keys = key_provider(cli);
-    Ok(Store::open(&path, keys.as_ref())?)
+    let store = Store::open(&paths.db, keys.as_ref())?;
+    Ok(Direct { store, _lock: lock })
+}
+
+#[cfg(unix)]
+fn daemon_client(cli: &Cli) -> CliResult<Option<solo_daemon::client::Client>> {
+    Ok(solo_daemon::client::Client::connect(&store_paths(cli)?)?)
+}
+
+#[cfg(not(unix))]
+fn daemon_client(_cli: &Cli) -> CliResult<Option<()>> {
+    Ok(None)
+}
+
+fn access(cli: &Cli) -> CliResult<Access> {
+    #[cfg(unix)]
+    if let Some(c) = daemon_client(cli)? {
+        return Ok(Access::Daemon(c));
+    }
+    Ok(Access::Direct(Box::new(open_direct(cli)?)))
+}
+
+/// Fixture commands write or read a store as fixtures; they never share one with a daemon.
+fn refuse_if_daemon(cli: &Cli, what: &str) -> CliResult<()> {
+    #[cfg(unix)]
+    if daemon_client(cli)?.is_some() {
+        return Err(format!(
+            "a solo daemon is recording into this store; `{what}` works on a separate one (--db)"
+        )
+        .into());
+    }
+    let _ = (cli, what);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn call(client: &mut solo_daemon::client::Client, req: Request) -> CliResult<serde_json::Value> {
+    let resp: Response = client.request(&req)?;
+    if resp.ok {
+        Ok(resp.data.unwrap_or_default())
+    } else {
+        Err(resp
+            .error
+            .unwrap_or_else(|| "the daemon refused".into())
+            .into())
+    }
 }
 
 fn resolve_host(cli: &Cli, store: &Store) -> CliResult<String> {
     if let Some(h) = &cli.host {
         return Ok(h.clone());
+    }
+    if let Some(h) = store.setting::<String>(solo_daemon::service::SETTING_HOST)? {
+        return Ok(h);
     }
     store
         .hosts()?
@@ -267,6 +395,13 @@ fn parse_persona(s: &str) -> CliResult<PersonaId> {
     })
 }
 
+fn parse_day(tz: &dyn TimeZone, s: &str) -> CliResult<Date> {
+    if s == "today" {
+        return Ok(local(tz, now_ms()).date);
+    }
+    Date::parse(s).ok_or_else(|| format!("invalid day {s:?}: expected YYYY-MM-DD or today").into())
+}
+
 fn metrics_config_from(s: &Settings) -> MetricsConfig {
     MetricsConfig {
         working_hours: WorkingHours {
@@ -280,14 +415,189 @@ fn metrics_config_from(s: &Settings) -> MetricsConfig {
 }
 
 // ---------------------------------------------------------------------------------------
-// Subcommands.
+// The daemon and its login item.
+
+#[cfg(unix)]
+fn cmd_daemon(cli: &Cli, test_notifications: bool, flush_every_ms: i64) -> CliResult<()> {
+    solo_daemon::run::run(solo_daemon::run::DaemonOptions {
+        db: db_path(cli)?,
+        keys: key_provider(cli),
+        host: cli.host.clone(),
+        test_notifications,
+        flush_every_ms,
+    })?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn cmd_daemon(_cli: &Cli, _t: bool, _f: i64) -> CliResult<()> {
+    Err("the daemon on this OS arrives in I3".into())
+}
+
+#[cfg(target_os = "macos")]
+fn cmd_install(
+    cli: &Cli,
+    label: &str,
+    allow_unbundled: bool,
+    log: Option<PathBuf>,
+    test_notifications: bool,
+) -> CliResult<()> {
+    use solo_daemon::launchd::{self, Agent};
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if !launchd::inside_app_bundle(&exe) && !allow_unbundled {
+        return Err(format!(
+            "{} is not inside Solo Dev.app. Run scripts/install-macos.sh, which builds, signs and \
+             installs ~/Applications/Solo Dev.app and then runs its `solo install`, so the \
+             Accessibility grant and the Keychain rule apply to the daemon.",
+            exe.display()
+        )
+        .into());
+    }
+    let paths = store_paths(cli)?;
+    paths.ensure_dir()?;
+    // Read or create the key now, in the foreground: if macOS needs your approval for this
+    // build to read it, it asks here, once, and the daemon (this same binary) then reads it
+    // without ever showing a dialog.
+    let keys = key_provider(cli);
+    let (_key, created) = solo_core::key::load_or_create(keys.as_ref())?;
+    println!(
+        "key: {} in {}",
+        if created { "created" } else { "found" },
+        keys.describe()
+    );
+    let mut args = vec!["daemon".to_string()];
+    if let Some(db) = &cli.db {
+        args.push("--db".into());
+        args.push(db.display().to_string());
+    }
+    if let Some(k) = &cli.dev_key_file {
+        args.push("--dev-key-file".into());
+        args.push(k.display().to_string());
+    }
+    if cli.keychain_account != "default" {
+        args.push("--keychain-account".into());
+        args.push(cli.keychain_account.clone());
+    }
+    if test_notifications {
+        args.push("--test-notifications".into());
+    }
+    let agent = Agent {
+        label: label.to_string(),
+        program: exe,
+        args,
+        log: match log {
+            Some(l) => l,
+            None => paths::default_log()?,
+        },
+    };
+    let plist = launchd::install(&agent)?;
+    println!("login item: {} (label {label})", plist.display());
+    // Wait for the socket.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(mut c) = solo_daemon::client::Client::connect(&paths)? {
+            let st: StatusReport = serde_json::from_value(call(&mut c, Request::Status)?)?;
+            print_daemon_status(&st);
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "the daemon did not answer within 20 s; see its log at {}",
+                agent.log.display()
+            )
+            .into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cmd_install(
+    _cli: &Cli,
+    _label: &str,
+    _allow_unbundled: bool,
+    _log: Option<PathBuf>,
+    _t: bool,
+) -> CliResult<()> {
+    Err("the login item on this OS arrives in I3".into())
+}
+
+#[cfg(target_os = "macos")]
+fn cmd_uninstall(label: &str) -> CliResult<()> {
+    match solo_daemon::launchd::uninstall(label)? {
+        Some(p) => println!("stopped the daemon and removed {}", p.display()),
+        None => println!("no login item {label} was installed"),
+    }
+    println!("your data is still there; `solo wipe --yes` deletes it and its key");
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cmd_uninstall(_label: &str) -> CliResult<()> {
+    Err("the login item on this OS arrives in I3".into())
+}
+
+#[cfg(unix)]
+fn cmd_probe(cli: &Cli, all: bool, json: bool, seconds: Option<u64>) -> CliResult<()> {
+    let Some(mut c) = daemon_client(cli)? else {
+        return Err(
+            "no daemon is running for this store (`solo install`, or `solo daemon` in a terminal)"
+                .into(),
+        );
+    };
+    let deadline = seconds.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s));
+    if let Some(s) = seconds {
+        c.set_timeout(Some(std::time::Duration::from_secs(s.max(1))))?;
+    }
+    if !json {
+        eprintln!("recorded events, as stored (Ctrl-C to stop):");
+    }
+    let result = c.probe(all, |ev| {
+        if json {
+            println!("{}", serde_json::to_string(&ev).unwrap_or_default());
+        } else {
+            let t = local(&LocalZone, ev.ts);
+            println!(
+                "{}  {:<7} {:<10} {}",
+                render::clock(t.ms_of_day),
+                ev.kind,
+                ev.outcome,
+                ev.text
+            );
+        }
+        deadline.is_none_or(|d| std::time::Instant::now() < d)
+    });
+    match result {
+        Ok(()) => Ok(()),
+        // The --seconds timeout ends the stream with a read timeout: that is success.
+        Err(e)
+            if seconds.is_some()
+                && matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn cmd_probe(_cli: &Cli, _all: bool, _json: bool, _s: Option<u64>) -> CliResult<()> {
+    Err("the daemon on this OS arrives in I3".into())
+}
+
+// ---------------------------------------------------------------------------------------
+// Fixture commands (development).
 
 fn cmd_ingest(cli: &Cli, persona: &str, seed: Option<u64>) -> CliResult<()> {
+    refuse_if_daemon(cli, "ingest")?;
     let persona_id = parse_persona(persona)?;
     let seed = seed.unwrap_or(DEFAULT_SEED);
     let w: Week = week(persona_id, seed);
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
+    let direct = open_direct(cli)?;
+    let mut rec = Recorder::new(direct.store)?;
     rec.set_user_exclusions(
         &w.settings.user_excluded_apps,
         &w.settings.user_excluded_domains,
@@ -346,13 +656,14 @@ fn cmd_fixture(persona: &str, seed: Option<u64>, out: Option<PathBuf>) -> CliRes
 
 /// Returns whether the week matched its key (every field printed `ok`).
 fn cmd_key(cli: &Cli, persona: &str, seed: Option<u64>) -> CliResult<bool> {
+    refuse_if_daemon(cli, "key")?;
     let persona_id = parse_persona(persona)?;
     let seed = seed.unwrap_or(DEFAULT_SEED);
     let w = week(persona_id, seed);
-    let store = open_store(cli)?;
+    let direct = open_direct(cli)?;
     let tz = FixedOffset::minutes(w.settings.tz_offset_min);
     let cfg = metrics_config_from(&w.settings);
-    let m = metrics::compute(&store, &w.host, w.from_ms, w.to_ms, &cfg, &tz)?;
+    let m = metrics::compute(&direct.store, &w.host, w.from_ms, w.to_ms, &cfg, &tz)?;
     let diffs = compare::compare(&m, &w.key);
 
     let mut ok = true;
@@ -373,6 +684,30 @@ fn cmd_key(cli: &Cli, persona: &str, seed: Option<u64>) -> CliResult<bool> {
     Ok(ok)
 }
 
+// ---------------------------------------------------------------------------------------
+// Reading and managing the data: through the daemon when it runs, directly otherwise.
+
+/// `[from, to)` for the metrics flags, in `tz`.
+fn metrics_range(
+    tz: &dyn TimeZone,
+    store: Option<&Store>,
+    day: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+) -> CliResult<(Ms, Ms)> {
+    if let Some(d) = day {
+        return Ok(zone::day_range(tz, parse_day(tz, &d)?));
+    }
+    if from.is_some() || to.is_some() {
+        let f = from.ok_or("--from requires --to")?;
+        let t = to.ok_or("--to requires --from")?;
+        let fd = parse_day(tz, &f)?;
+        let td = parse_day(tz, &t)?;
+        return Ok((local_midnight(tz, fd), local_midnight(tz, td.succ())));
+    }
+    zone::week_range(store, tz)
+}
+
 fn cmd_metrics(
     cli: &Cli,
     day: Option<String>,
@@ -381,28 +716,29 @@ fn cmd_metrics(
     week: bool,
     json: bool,
 ) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let host = resolve_host(cli, &store)?;
-    let (tz, cfg) = tz_and_config(&store)?;
-
-    let (from_ms, to_ms) = if let Some(d) = day {
-        let date = Date::parse(&d).ok_or_else(|| format!("invalid --day {d:?}"))?;
-        zone::day_range(tz.as_ref(), date)
-    } else if from.is_some() || to.is_some() {
-        let f = from.ok_or("--from requires --to")?;
-        let t = to.ok_or("--to requires --from")?;
-        let fd = Date::parse(&f).ok_or_else(|| format!("invalid --from {f:?}"))?;
-        let td = Date::parse(&t).ok_or_else(|| format!("invalid --to {t:?}"))?;
-        (
-            local_midnight(tz.as_ref(), fd),
-            local_midnight(tz.as_ref(), td.succ()),
-        )
-    } else {
-        let _ = week; // `--week` and no flags mean the same thing.
-        zone::week_range(&store, tz.as_ref())?
+    let _ = week; // `--week` and no flags mean the same thing.
+    let (m, tz): (Metrics, Box<dyn TimeZone>) = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let (from_ms, to_ms) = metrics_range(&LocalZone, None, day, from, to)?;
+            let v = call(
+                &mut c,
+                Request::Metrics {
+                    from_ms,
+                    to_ms,
+                    host: cli.host.clone(),
+                },
+            )?;
+            (serde_json::from_value(v)?, Box::new(LocalZone))
+        }
+        Access::Direct(d) => {
+            let host = resolve_host(cli, &d.store)?;
+            let (tz, cfg) = tz_and_config(&d.store)?;
+            let (from_ms, to_ms) = metrics_range(tz.as_ref(), Some(&d.store), day, from, to)?;
+            let m = metrics::compute(&d.store, &host, from_ms, to_ms, &cfg, tz.as_ref())?;
+            (m, tz)
+        }
     };
-
-    let m = metrics::compute(&store, &host, from_ms, to_ms, &cfg, tz.as_ref())?;
     if json {
         println!("{}", serde_json::to_string_pretty(&m)?);
     } else {
@@ -412,16 +748,35 @@ fn cmd_metrics(
 }
 
 fn cmd_timeline(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let host = resolve_host(cli, &store)?;
-    let (tz, _cfg) = tz_and_config(&store)?;
-
-    let date = match day {
-        Some(d) => Date::parse(&d).ok_or_else(|| format!("invalid --day {d:?}"))?,
-        None => zone::default_day(&store, tz.as_ref())?,
+    let (segs, tz): (Vec<Segment>, Box<dyn TimeZone>) = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let date = match day {
+                Some(d) => parse_day(&LocalZone, &d)?,
+                None => local(&LocalZone, now_ms()).date,
+            };
+            let (from_ms, to_ms) = zone::day_range(&LocalZone, date);
+            let v = call(
+                &mut c,
+                Request::Timeline {
+                    from_ms,
+                    to_ms,
+                    host: cli.host.clone(),
+                },
+            )?;
+            (serde_json::from_value(v)?, Box::new(LocalZone))
+        }
+        Access::Direct(d) => {
+            let host = resolve_host(cli, &d.store)?;
+            let (tz, _cfg) = tz_and_config(&d.store)?;
+            let date = match day {
+                Some(day) => parse_day(tz.as_ref(), &day)?,
+                None => zone::default_day(&d.store, tz.as_ref())?,
+            };
+            let (from, to) = zone::day_range(tz.as_ref(), date);
+            (metrics::timeline(&d.store, &host, from, to)?, tz)
+        }
     };
-    let (from, to) = zone::day_range(tz.as_ref(), date);
-    let segs = metrics::timeline(&store, &host, from, to)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&segs)?);
     } else {
@@ -441,42 +796,56 @@ fn cmd_delete(
     if modes != 1 {
         return Err("delete needs exactly one of --last-hour, --today or --from/--to".into());
     }
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    let (tz, _cfg) = tz_and_config(rec.store())?;
-    let now = now_ms();
-
-    let (from_ms, to_ms) = if last_hour {
-        (now - HOUR_MS, now)
-    } else if today {
-        zone::day_range(tz.as_ref(), local(tz.as_ref(), now).date)
-    } else {
-        let f = from.ok_or("--from requires --to")?;
-        let t = to.ok_or("--to requires --from")?;
-        (
-            zone::parse_datetime(tz.as_ref(), &f)?,
-            zone::parse_datetime(tz.as_ref(), &t)?,
-        )
+    let range = |tz: &dyn TimeZone| -> CliResult<(Ms, Ms)> {
+        let now = now_ms();
+        Ok(if last_hour {
+            (now - HOUR_MS, now)
+        } else if today {
+            zone::day_range(tz, local(tz, now).date)
+        } else {
+            let f = from.clone().ok_or("--from requires --to")?;
+            let t = to.clone().ok_or("--to requires --from")?;
+            (zone::parse_datetime(tz, &f)?, zone::parse_datetime(tz, &t)?)
+        })
     };
-
-    let report = rec.delete_range(from_ms, to_ms, now)?;
-    println!("deleted: {}", report.deleted);
-    println!("trimmed: {}", report.trimmed);
-    println!("split: {}", report.split);
+    let (deleted, trimmed, split) = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let (from_ms, to_ms) = range(&LocalZone)?;
+            let v = call(&mut c, Request::Delete { from_ms, to_ms })?;
+            (
+                v["deleted"].clone(),
+                v["trimmed"].clone(),
+                v["split"].clone(),
+            )
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            let (tz, _cfg) = tz_and_config(rec.store())?;
+            let (from_ms, to_ms) = range(tz.as_ref())?;
+            let r = rec.delete_range(from_ms, to_ms, now_ms())?;
+            (r.deleted.into(), r.trimmed.into(), r.split.into())
+        }
+    };
+    println!("deleted: {deleted}");
+    println!("trimmed: {trimmed}");
+    println!("split: {split}");
     Ok(())
 }
 
 fn cmd_export(cli: &Cli, out: Option<PathBuf>) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let count = match out {
-        Some(path) => {
-            let mut f = std::fs::File::create(&path)?;
-            store.export_json(&mut f)?
+    let mut sink: Box<dyn std::io::Write> = match &out {
+        Some(path) => Box::new(std::fs::File::create(path)?),
+        None => Box::new(std::io::stdout()),
+    };
+    let count = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let v = call(&mut c, Request::Export)?;
+            serde_json::to_writer_pretty(&mut sink, &v)?;
+            v["events"].as_array().map(|a| a.len() as u64).unwrap_or(0)
         }
-        None => {
-            let mut stdout = std::io::stdout();
-            store.export_json(&mut stdout)?
-        }
+        Access::Direct(d) => d.store.export_json(&mut sink)?,
     };
     eprintln!("events: {count}");
     Ok(())
@@ -486,15 +855,29 @@ fn cmd_wipe(cli: &Cli, yes: bool) -> CliResult<()> {
     if !yes {
         return Err("refusing to wipe without --yes (nothing was changed)".into());
     }
-    let path = db_path(cli)?;
+    #[cfg(unix)]
+    if let Some(mut c) = daemon_client(cli)? {
+        let v = call(&mut c, Request::Wipe)?;
+        println!(
+            "the daemon deleted the database and its key ({})",
+            v["key_store"].as_str().unwrap_or("?")
+        );
+        println!(
+            "it keeps recording, into an empty store with a new key; `solo uninstall` stops it"
+        );
+        return Ok(());
+    }
+    let paths = store_paths(cli)?;
+    let _lock = lock::try_lock(&paths.lock)?
+        .ok_or("a solo daemon holds this store but isn't answering; stop it first")?;
     let keys = key_provider(cli);
-    let existed: Vec<_> = solo_core::store::database_files(&path)
+    let existed: Vec<_> = solo_core::store::database_files(&paths.db)
         .into_iter()
         .filter(|f| f.exists())
         .collect();
-    solo_core::store::wipe(&path, keys.as_ref())?;
+    solo_core::store::wipe(&paths.db, keys.as_ref())?;
     if existed.is_empty() {
-        println!("no database files existed at {}", path.display());
+        println!("no database files existed at {}", paths.db.display());
     } else {
         for f in &existed {
             println!("removed {}", f.display());
@@ -505,11 +888,18 @@ fn cmd_wipe(cli: &Cli, yes: bool) -> CliResult<()> {
 }
 
 fn cmd_pause(cli: &Cli, minutes: Option<u64>) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    let now = now_ms();
-    let until = minutes.map(|m| now + m as Ms * MINUTE_MS);
-    rec.pause(now, until)?;
+    match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            call(&mut c, Request::Pause { minutes })?;
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            let now = now_ms();
+            let until = minutes.map(|m| now + m as Ms * MINUTE_MS);
+            rec.pause(now, until)?;
+        }
+    }
     match minutes {
         Some(m) => println!("paused for {m} minutes"),
         None => println!("paused"),
@@ -518,27 +908,145 @@ fn cmd_pause(cli: &Cli, minutes: Option<u64>) -> CliResult<()> {
 }
 
 fn cmd_resume(cli: &Cli) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    rec.resume(now_ms())?;
+    match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            call(&mut c, Request::Resume)?;
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            rec.resume(now_ms())?;
+        }
+    }
     println!("resumed");
     Ok(())
 }
 
-fn cmd_status(cli: &Cli) -> CliResult<()> {
-    let path = db_path(cli)?;
+fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
+    match then {
+        Some(t) => format!("{:.1} s ago", (now - t) as f64 / 1000.0),
+        None => "never".into(),
+    }
+}
+
+fn print_daemon_status(st: &StatusReport) {
+    let up = (st.now_ms - st.started_ms) / 1000;
+    println!(
+        "daemon: running (pid {}, up {}h {:02}m {:02}s, solo {})",
+        st.pid,
+        up / 3600,
+        (up / 60) % 60,
+        up % 60,
+        st.version
+    );
+    println!("db: {}", st.db);
+    println!("key store: {}", st.key_store);
+    if let Some(e) = &st.store_error {
+        println!("STORE NOT OPEN, nothing is recorded: {e}");
+        println!(
+            "  If this build may not read the key yet, run `solo install` from Solo Dev.app once \
+             (it asks you to approve) and the daemon picks the key up within a minute."
+        );
+    }
+    if let Some(v) = &st.sqlcipher {
+        println!("sqlcipher version: {v}");
+    }
+    println!("host: {}", st.host);
+    let recording = if st.store_error.is_some() {
+        "no (store not open)".to_string()
+    } else if let Some(p) = &st.paused {
+        match p.until_ms {
+            Some(u) => format!(
+                "no, paused until {}",
+                render::clock(local(&LocalZone, u).ms_of_day)
+            ),
+            None => "no, paused (`solo resume`)".into(),
+        }
+    } else if st.locked {
+        "no, the screen is locked".into()
+    } else if st.asleep {
+        "no, asleep".into()
+    } else {
+        "yes".into()
+    };
+    println!("recording: {recording}");
+    match st.accessibility {
+        Some(true) => println!("accessibility: granted (window titles and documents are recorded)"),
+        Some(false) => {
+            println!("accessibility: NOT granted");
+            if let Some(h) = &st.accessibility_help {
+                println!("  {h}");
+            }
+        }
+        None => {}
+    }
+    if let Some(idle) = st.idle {
+        println!("idle: {}", if idle { "yes" } else { "no" });
+    }
+    if let Some(f) = &st.frontmost {
+        println!("frontmost: {f}");
+    }
+    if let Some(n) = st.events_stored {
+        println!(
+            "events: {n} stored, {} waiting for the next flush",
+            st.pending
+        );
+    }
+    println!(
+        "writes: {} flushes, {} rows, {} pages; last flush {}",
+        st.flushes,
+        st.rows_written,
+        st.pages_written,
+        fmt_ago(st.now_ms, st.last_flush_ms)
+    );
+    println!(
+        "signals: {} received; dropped while paused {}, while locked or asleep {}",
+        st.signals, st.dropped_paused, st.dropped_locked
+    );
+    if let Some(w) = &st.watcher {
+        println!(
+            "watcher: {} ticks (longest gap {} ms, {} late), {} app switches, {} window reads ({} failed), {} windows never read (browsers, excluded apps), {} clock jumps",
+            w["ticks"], w["max_tick_gap_ms"], w["late_ticks"], w["activations"], w["window_reads"],
+            w["window_read_failures"], w["windows_not_read"], w["clock_jumps"]
+        );
+    }
+}
+
+fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
+    #[cfg(unix)]
+    if let Some(mut c) = daemon_client(cli)? {
+        let v = call(&mut c, Request::Status)?;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        } else {
+            let st: StatusReport = serde_json::from_value(v)?;
+            print_daemon_status(&st);
+            let s: SettingsReport = serde_json::from_value(call(&mut c, Request::Settings)?)?;
+            print_settings(&s);
+        }
+        return Ok(());
+    }
+    let paths = store_paths(cli)?;
     let keys = key_provider(cli);
-    let exists = std::fs::metadata(&path)
+    let exists = std::fs::metadata(&paths.db)
         .map(|m| m.len() > 0)
         .unwrap_or(false);
-    println!("db: {}", path.display());
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "daemon": null, "db": paths.db, "exists": exists })
+        );
+        return Ok(());
+    }
+    println!("daemon: not running for this store");
+    println!("db: {}", paths.db.display());
     println!("key store: {}", keys.describe());
     println!("exists: {exists}");
     if !exists {
         return Ok(());
     }
-
-    let store = Store::open(&path, keys.as_ref())?;
+    let d = open_direct(cli)?;
+    let store = &d.store;
     println!("schema version: {}", store.schema_version()?);
     println!("sqlcipher version: {}", store.cipher_version()?);
     let hosts = store.hosts()?;
@@ -554,9 +1062,21 @@ fn cmd_status(cli: &Cli) -> CliResult<()> {
         .connection()
         .query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
     println!("events: {total}");
+    print_settings(&SettingsReport {
+        excluded_apps: store
+            .setting(recorder::SETTING_EXCLUDED_APPS)?
+            .unwrap_or_default(),
+        excluded_domains: store
+            .setting(recorder::SETTING_EXCLUDED_DOMAINS)?
+            .unwrap_or_default(),
+        retention_days: store.setting(recorder::SETTING_RETENTION_DAYS)?,
+        paused: store.setting(recorder::SETTING_PAUSE)?,
+    });
+    Ok(())
+}
 
-    let paused: Option<recorder::PauseState> = store.setting(recorder::SETTING_PAUSE)?;
-    match paused {
+fn print_settings(s: &SettingsReport) {
+    match &s.paused {
         Some(p) => println!(
             "paused: yes (since {}{})",
             p.since_ms,
@@ -566,63 +1086,69 @@ fn cmd_status(cli: &Cli) -> CliResult<()> {
         ),
         None => println!("paused: no"),
     }
-    let retention: Option<u32> = store.setting(recorder::SETTING_RETENTION_DAYS)?;
     println!(
         "retention days: {}",
-        retention
+        s.retention_days
             .map(|d| d.to_string())
             .unwrap_or_else(|| "unlimited".to_string())
     );
-    let excluded_apps: Vec<String> = store
-        .setting(recorder::SETTING_EXCLUDED_APPS)?
-        .unwrap_or_default();
-    let excluded_domains: Vec<String> = store
-        .setting(recorder::SETTING_EXCLUDED_DOMAINS)?
-        .unwrap_or_default();
-    println!(
-        "excluded apps: {}",
-        if excluded_apps.is_empty() {
+    let list = |v: &[String]| {
+        if v.is_empty() {
             "-".to_string()
         } else {
-            excluded_apps.join(", ")
+            v.join(", ")
         }
-    );
-    println!(
-        "excluded domains: {}",
-        if excluded_domains.is_empty() {
-            "-".to_string()
-        } else {
-            excluded_domains.join(", ")
-        }
-    );
-    Ok(())
+    };
+    println!("excluded apps: {}", list(&s.excluded_apps));
+    println!("excluded domains: {}", list(&s.excluded_domains));
 }
 
 fn cmd_exclude(cli: &Cli, app: Option<String>, domain: Option<String>) -> CliResult<()> {
     if app.is_none() && domain.is_none() {
         return Err("exclude needs --app or --domain".into());
     }
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    let mut apps: Vec<String> = rec
-        .store()
-        .setting(recorder::SETTING_EXCLUDED_APPS)?
-        .unwrap_or_default();
-    let mut domains: Vec<String> = rec
-        .store()
-        .setting(recorder::SETTING_EXCLUDED_DOMAINS)?
-        .unwrap_or_default();
-    if let Some(a) = app {
-        if !apps.contains(&a) {
-            apps.push(a);
+    let add = |apps: &mut Vec<String>, domains: &mut Vec<String>| {
+        if let Some(a) = &app {
+            if !apps.contains(a) {
+                apps.push(a.clone());
+            }
         }
-    }
-    if let Some(d) = domain {
-        if !domains.contains(&d) {
-            domains.push(d);
+        if let Some(d) = &domain {
+            if !domains.contains(d) {
+                domains.push(d.clone());
+            }
         }
-    }
-    rec.set_user_exclusions(&apps, &domains, now_ms())?;
+    };
+    let (apps, domains) = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let s: SettingsReport = serde_json::from_value(call(&mut c, Request::Settings)?)?;
+            let (mut apps, mut domains) = (s.excluded_apps, s.excluded_domains);
+            add(&mut apps, &mut domains);
+            call(
+                &mut c,
+                Request::Exclude {
+                    apps: apps.clone(),
+                    domains: domains.clone(),
+                },
+            )?;
+            (apps, domains)
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            let mut apps: Vec<String> = rec
+                .store()
+                .setting(recorder::SETTING_EXCLUDED_APPS)?
+                .unwrap_or_default();
+            let mut domains: Vec<String> = rec
+                .store()
+                .setting(recorder::SETTING_EXCLUDED_DOMAINS)?
+                .unwrap_or_default();
+            add(&mut apps, &mut domains);
+            rec.set_user_exclusions(&apps, &domains, now_ms())?;
+            (apps, domains)
+        }
+    };
     println!("excluded apps: {}", apps.join(", "));
     println!("excluded domains: {}", domains.join(", "));
     Ok(())
@@ -632,9 +1158,16 @@ fn cmd_retention(cli: &Cli, days: Option<u32>, off: bool) -> CliResult<()> {
     if days.is_some() == off {
         return Err("retention needs exactly one of --days N or --off".into());
     }
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    rec.set_retention_days(days)?;
+    match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            call(&mut c, Request::Retention { days })?;
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            rec.set_retention_days(days)?;
+        }
+    }
     match days {
         Some(d) => println!("retention: {d} days"),
         None => println!("retention: off"),
@@ -643,13 +1176,26 @@ fn cmd_retention(cli: &Cli, days: Option<u32>, off: bool) -> CliResult<()> {
 }
 
 fn cmd_prune(cli: &Cli) -> CliResult<()> {
-    let store = open_store(cli)?;
-    let mut rec = Recorder::new(store)?;
-    match rec.apply_retention(now_ms())? {
-        Some(report) => println!(
-            "deleted: {} trimmed: {} split: {}",
-            report.deleted, report.trimmed, report.split
-        ),
+    let report = match access(cli)? {
+        #[cfg(unix)]
+        Access::Daemon(mut c) => {
+            let v = call(&mut c, Request::Prune)?;
+            v.get("deleted").map(|_| {
+                (
+                    v["deleted"].clone(),
+                    v["trimmed"].clone(),
+                    v["split"].clone(),
+                )
+            })
+        }
+        Access::Direct(d) => {
+            let mut rec = Recorder::new(d.store)?;
+            rec.apply_retention(now_ms())?
+                .map(|r| (r.deleted.into(), r.trimmed.into(), r.split.into()))
+        }
+    };
+    match report {
+        Some((d, t, s)) => println!("deleted: {d} trimmed: {t} split: {s}"),
         None => println!("no retention period set"),
     }
     Ok(())

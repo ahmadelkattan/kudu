@@ -3,6 +3,7 @@
 //! Apps: password managers, keychains and authenticators, by macOS bundle id and Windows
 //! executable name. Domains: banks, payment and brokerage sites, and health portals. The user
 //! adds their own on top; nothing here can be switched off one entry at a time yet (I6).
+//! Browsers: their windows never keep a title, URL or path (see [`BROWSER_APPS`]).
 
 /// Stable app ids that are never recorded.
 pub const EXCLUDED_APPS: &[&str] = &[
@@ -147,4 +148,74 @@ pub const EXCLUDED_DOMAINS: &[&str] = &[
     "23andme.com",
     "patient.info",
     "followmyhealth.com",
+];
+
+/// Browsers, by macOS bundle id and Windows executable name. Their windows fail closed: the
+/// time is recorded under the browser, but never the window's title, URL or path, because a
+/// window title can't be checked against the domain rules or the private flag. A page lands
+/// only through the browser bucket, from the browser's own extension (I4), which knows the
+/// URL and whether the window is private. An unknown browser is not on this list and is
+/// treated like any app; add new ones here.
+pub const BROWSER_APPS: &[&str] = &[
+    // Safari
+    "com.apple.safari",
+    "com.apple.safaritechnologypreview",
+    // Chrome and Chromium
+    "com.google.chrome",
+    "com.google.chrome.beta",
+    "com.google.chrome.dev",
+    "com.google.chrome.canary",
+    "org.chromium.chromium",
+    "chrome.exe",
+    "chromium.exe",
+    // Edge
+    "com.microsoft.edgemac",
+    "com.microsoft.edgemac.beta",
+    "com.microsoft.edgemac.dev",
+    "com.microsoft.edgemac.canary",
+    "msedge.exe",
+    // Brave
+    "com.brave.browser",
+    "com.brave.browser.beta",
+    "com.brave.browser.nightly",
+    "brave.exe",
+    // Arc
+    "company.thebrowser.browser",
+    "arc.exe",
+    // Firefox
+    "org.mozilla.firefox",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
+    "firefox.exe",
+    // Opera
+    "com.operasoftware.opera",
+    "com.operasoftware.operagx",
+    "com.operasoftware.operanext",
+    "opera.exe",
+    // Vivaldi
+    "com.vivaldi.vivaldi",
+    "vivaldi.exe",
+    // Others
+    "org.torproject.torbrowser",
+    "com.duckduckgo.macos.browser",
+    "duckduckgo.exe",
+    "com.kagi.kagimacos",
+    "app.zen-browser.zen",
+    "zen.exe",
+    "org.waterfoxproject.waterfox",
+    "waterfox.exe",
+    "com.sigmaos.sigmaos.macos",
+    "net.imput.helium",
+    "ai.perplexity.comet",
+    "comet.exe",
+    "com.openai.atlas",
+    "com.pushplaylabs.sidekick",
+    "sidekick.exe",
+    "com.naver.whale",
+    "whale.exe",
+    "ru.yandex.desktop.yandex-browser",
+    "browser.exe",
+    "org.mozilla.librewolf",
+    "librewolf.exe",
+    "io.orion.browser",
 ];

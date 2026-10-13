@@ -15,6 +15,11 @@ fn fmt_hm(ms: Ms) -> String {
     format!("{}:{:02}", total_min / 60, total_min % 60)
 }
 
+/// `HH:MM:SS` for a millisecond of the day.
+pub fn clock(ms_of_day: Ms) -> String {
+    fmt_clock(ms_of_day)
+}
+
 fn fmt_clock(ms_of_day: Ms) -> String {
     let total_sec = ms_of_day / 1000;
     format!(
@@ -106,7 +111,15 @@ pub fn print_timeline(segs: &[Segment], tz: &dyn TimeZone) {
         let start = local(tz, s.start);
         let end = local(tz, s.end);
         let app = s.app.as_deref().unwrap_or("-");
-        let doc_or_title = s.doc.as_deref().or(s.title.as_deref()).unwrap_or("-");
+        let hidden = s.state == State::Active
+            && s.doc.is_none()
+            && s.title.as_deref().is_none_or(str::is_empty)
+            && s.app.as_deref().is_some_and(solo_core::privacy::is_browser);
+        let doc_or_title = if hidden {
+            solo_core::privacy::PAGE_HIDDEN
+        } else {
+            s.doc.as_deref().or(s.title.as_deref()).unwrap_or("-")
+        };
         println!(
             "{}\u{2013}{}  {:<10} {:<20} {}",
             fmt_clock(start.ms_of_day),

@@ -1,0 +1,836 @@
+//! The watcher's state machine: OS events in, [`Signal`]s out. Every question to the OS goes
+//! through the [`Os`] trait, so the whole design (what is read when, what is never read, what is
+//! sent while locked) is unit-tested with a fake OS on any platform. The macOS layer
+//! (`crate::macos`) only turns notifications into calls on [`WatcherCore`].
+
+use crate::afk::AfkTracker;
+use crate::clock::ClockWatch;
+use crate::doc::{self, DocStrings, WindowSnapshot};
+use serde::Serialize;
+use solo_capture::{
+    AfkObs, AppObs, BucketKind, BucketRef, Heartbeat, Ms, Observation, Signal, Sink, SystemSignal,
+    SystemTransition, WindowObs,
+};
+use std::sync::Arc;
+
+/// Bucket watcher names (`BucketRef::watcher`).
+pub const WATCHER_APP: &str = "solo-mac-app";
+pub const WATCHER_WINDOW: &str = "solo-mac-window";
+pub const WATCHER_AFK: &str = "solo-mac-afk";
+pub const WATCHER_SYSTEM: &str = "solo-mac-system";
+
+/// The frontmost application.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AppInfo {
+    /// The bundle id, or the executable's name for an app without one.
+    pub app_id: String,
+    pub name: String,
+    pub pid: i32,
+}
+
+/// The outcome of reading the focused window of an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowRead {
+    Window(WindowSnapshot),
+    /// The app has no focused window (Finder's desktop, an app between windows).
+    NoWindow,
+    /// Accessibility is not granted (any more).
+    NotAllowed,
+    /// The app didn't answer in time, or answered with an error.
+    Failed,
+}
+
+/// What the watcher asks the OS. The macOS implementation lives in `crate::macos`.
+pub trait Os {
+    /// Whether this process may read other apps' windows. Never prompts.
+    fn ax_trusted(&mut self) -> bool;
+    /// Shallow attributes of the app's focused window.
+    fn read_window(&mut self, app: &AppInfo) -> WindowRead;
+    /// Observe this app's focus and title changes (or stop observing, with `None`).
+    fn watch(&mut self, app: Option<&AppInfo>);
+    /// Seconds since the last keyboard, mouse or trackpad input, in this login session.
+    fn seconds_since_input(&mut self) -> f64;
+    /// Whether some process (not a keep-awake tool) stops the display sleeping: a call or a
+    /// video.
+    fn display_sleep_prevented(&mut self) -> bool;
+    /// The screen's lock state from the session, if the OS says.
+    fn screen_locked(&mut self) -> Option<bool>;
+    /// The frontmost application.
+    fn frontmost(&mut self) -> Option<AppInfo>;
+}
+
+/// Wall and monotonic time at one instant. The monotonic clock must count through sleep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    pub wall_ms: Ms,
+    pub mono_ms: Ms,
+}
+
+/// Apps whose windows are never read: browsers (their pages land only through the extension)
+/// and excluded apps. Given by the daemon, from the core's privacy policy.
+pub type SkipWindow = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Config {
+    pub host: String,
+    pub idle_timeout_ms: Ms,
+    /// Below the core's 5 s pulse.
+    pub bridge_step_ms: Ms,
+    /// Re-read the focused window every this many ticks even without a notification.
+    pub window_poll_ticks: u64,
+    /// Re-check the Accessibility grant every this many ticks.
+    pub trust_poll_ticks: u64,
+    /// Compare the lock state with the session every this many ticks (0: never).
+    pub lock_poll_ticks: u64,
+    pub clock_jump_ms: Ms,
+    pub skip_window: SkipWindow,
+    pub strings: DocStrings,
+    /// Called at the end of every tick, locked or not, with the wall time: the daemon's
+    /// recorder runs its own once-a-second work on it, so the process has one timer.
+    pub on_tick: Option<Arc<dyn Fn(Ms) + Send + Sync>>,
+}
+
+impl Config {
+    pub fn new(host: impl Into<String>, skip_window: SkipWindow, strings: DocStrings) -> Config {
+        Config {
+            host: host.into(),
+            idle_timeout_ms: 300_000,
+            bridge_step_ms: 4_000,
+            window_poll_ticks: 5,
+            trust_poll_ticks: 30,
+            lock_poll_ticks: 30,
+            clock_jump_ms: 2_000,
+            skip_window,
+            strings,
+            on_tick: None,
+        }
+    }
+}
+
+/// What the watcher reports about itself, for `solo status`. No captured data.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct WatcherStatus {
+    pub accessibility: bool,
+    pub locked: bool,
+    pub asleep: bool,
+    pub idle: bool,
+    pub ticks: u64,
+    /// The longest time between two ticks, monotonic.
+    pub max_tick_gap_ms: Ms,
+    /// Ticks more than 2 s after the previous one.
+    pub late_ticks: u64,
+    pub activations: u64,
+    pub window_reads: u64,
+    pub window_read_failures: u64,
+    /// Activations of browsers and excluded apps, whose windows are never read.
+    pub windows_not_read: u64,
+    pub clock_jumps: u64,
+}
+
+pub struct WatcherCore {
+    cfg: Config,
+    sink: Arc<dyn Sink>,
+    app_bucket: BucketRef,
+    window_bucket: BucketRef,
+    afk_bucket: BucketRef,
+    system_bucket: BucketRef,
+    app: Option<AppInfo>,
+    /// The last window observation sent, re-sent each tick so its event extends.
+    window: Option<WindowObs>,
+    window_dirty: bool,
+    screen_locked: bool,
+    session_inactive: bool,
+    asleep: bool,
+    afk: AfkTracker,
+    clock: ClockWatch,
+    last_tick_mono: Option<Ms>,
+    status: WatcherStatus,
+}
+
+impl WatcherCore {
+    pub fn new(cfg: Config, sink: Arc<dyn Sink>, now: Now) -> WatcherCore {
+        let host = cfg.host.clone();
+        WatcherCore {
+            afk: AfkTracker::new(cfg.idle_timeout_ms, cfg.bridge_step_ms, now.wall_ms),
+            clock: ClockWatch::new(cfg.clock_jump_ms),
+            cfg,
+            sink,
+            app_bucket: BucketRef::new(BucketKind::App, WATCHER_APP, host.clone()),
+            window_bucket: BucketRef::new(BucketKind::Window, WATCHER_WINDOW, host.clone()),
+            afk_bucket: BucketRef::new(BucketKind::Afk, WATCHER_AFK, host.clone()),
+            system_bucket: BucketRef::new(BucketKind::System, WATCHER_SYSTEM, host),
+            app: None,
+            window: None,
+            window_dirty: false,
+            screen_locked: false,
+            session_inactive: false,
+            asleep: false,
+            last_tick_mono: None,
+            status: WatcherStatus::default(),
+        }
+    }
+
+    pub fn status(&self) -> WatcherStatus {
+        let mut s = self.status.clone();
+        s.locked = self.locked();
+        s.asleep = self.asleep;
+        s.idle = self.afk.is_idle();
+        s
+    }
+
+    fn locked(&self) -> bool {
+        self.screen_locked || self.session_inactive
+    }
+
+    fn recording(&self) -> bool {
+        !(self.locked() || self.asleep)
+    }
+
+    /// Reports the state at start: the lock state from the session (so a missed unlock can't
+    /// stop recording), the Accessibility grant, the frontmost app and its window, and idle.
+    pub fn start(&mut self, os: &mut dyn Os, now: Now) {
+        self.status.accessibility = os.ax_trusted();
+        self.clock.check(now.wall_ms, now.mono_ms);
+        self.last_tick_mono = Some(now.mono_ms);
+        if os.screen_locked() == Some(true) {
+            self.set_locked(Some(true), None, now);
+        }
+        self.afk.reset(now.wall_ms);
+        if let Some(app) = os.frontmost() {
+            self.activated(os, now, app);
+        }
+        self.afk_tick(os, now);
+    }
+
+    /// The frontmost app changed (or was re-announced).
+    pub fn activated(&mut self, os: &mut dyn Os, now: Now, app: AppInfo) {
+        self.status.activations += 1;
+        let changed = self.app.as_ref() != Some(&app);
+        self.app = Some(app);
+        if !self.recording() {
+            return;
+        }
+        self.send_app(now);
+        if changed {
+            self.watch_current(os);
+        }
+        self.refresh_window(os, now);
+    }
+
+    /// An Accessibility notification: the focused window or its title changed. The window is
+    /// read again on the next tick, so a burst of notifications costs one read.
+    pub fn window_changed(&mut self) {
+        self.window_dirty = true;
+    }
+
+    /// About once a second.
+    pub fn tick(&mut self, os: &mut dyn Os, now: Now) {
+        self.tick_inner(os, now);
+        if let Some(f) = &self.cfg.on_tick {
+            f(now.wall_ms);
+        }
+    }
+
+    fn tick_inner(&mut self, os: &mut dyn Os, now: Now) {
+        self.status.ticks += 1;
+        if let Some(prev) = self.last_tick_mono.replace(now.mono_ms) {
+            let gap = now.mono_ms - prev;
+            self.status.max_tick_gap_ms = self.status.max_tick_gap_ms.max(gap);
+            if gap > 2_000 {
+                self.status.late_ticks += 1;
+            }
+        }
+        if let Some(delta_ms) = self.clock.check(now.wall_ms, now.mono_ms) {
+            self.status.clock_jumps += 1;
+            self.send_system(now.wall_ms, SystemTransition::ClockJump { delta_ms });
+        }
+        let n = self.status.ticks;
+        if self.cfg.lock_poll_ticks > 0 && n.is_multiple_of(self.cfg.lock_poll_ticks) {
+            // A missed notification can't stop recording, or keep recording a locked screen.
+            if let Some(locked) = os.screen_locked() {
+                let was = self.locked();
+                self.set_locked(Some(locked), None, now);
+                if was && self.recording() {
+                    self.resume(os, now, false);
+                    return;
+                }
+            }
+        }
+        if n.is_multiple_of(self.cfg.trust_poll_ticks) {
+            let trusted = os.ax_trusted();
+            if trusted != self.status.accessibility {
+                self.status.accessibility = trusted;
+                if trusted {
+                    self.watch_current(os);
+                    self.window_dirty = true;
+                } else {
+                    os.watch(None);
+                    self.window = None;
+                }
+            }
+        }
+        if !self.recording() {
+            return;
+        }
+        if self.app.is_some() {
+            self.send_app(now);
+        }
+        if self.window_dirty || n.is_multiple_of(self.cfg.window_poll_ticks) {
+            self.refresh_window(os, now);
+        } else if let Some(w) = self.window.clone() {
+            self.send_window(now, w);
+        }
+        self.afk_tick(os, now);
+    }
+
+    pub fn lock(&mut self, os: &mut dyn Os, now: Now) {
+        let _ = os;
+        self.set_locked(Some(true), None, now);
+    }
+
+    pub fn unlock(&mut self, os: &mut dyn Os, now: Now) {
+        let was = self.locked();
+        self.set_locked(Some(false), None, now);
+        if was && self.recording() {
+            self.resume(os, now, true);
+        }
+    }
+
+    /// Fast user switching: another user took the console (`active = false`) or gave it back.
+    pub fn session_active(&mut self, os: &mut dyn Os, now: Now, active: bool) {
+        let was = self.locked();
+        self.set_locked(None, Some(!active), now);
+        if was && self.recording() {
+            self.resume(os, now, true);
+        }
+    }
+
+    pub fn sleep(&mut self, now: Now) {
+        if !self.asleep {
+            self.asleep = true;
+            self.send_system(now.wall_ms, SystemTransition::Sleep);
+        }
+    }
+
+    pub fn wake(&mut self, os: &mut dyn Os, now: Now) {
+        if self.asleep {
+            self.asleep = false;
+            self.send_system(now.wall_ms, SystemTransition::Wake);
+            if self.recording() {
+                self.resume(os, now, false);
+            }
+        }
+    }
+
+    /// Lock and unlock as seen from either source; one transition per change of the combined
+    /// state.
+    fn set_locked(&mut self, screen: Option<bool>, session: Option<bool>, now: Now) {
+        let before = self.locked();
+        if let Some(s) = screen {
+            self.screen_locked = s;
+        }
+        if let Some(s) = session {
+            self.session_inactive = s;
+        }
+        match (before, self.locked()) {
+            (false, true) => self.send_system(now.wall_ms, SystemTransition::Lock),
+            (true, false) => self.send_system(now.wall_ms, SystemTransition::Unlock),
+            _ => {}
+        }
+    }
+
+    /// After an unlock or wake the core has closed every event: report the current app, window
+    /// and idle state at once.
+    fn resume(&mut self, os: &mut dyn Os, now: Now, user_activity: bool) {
+        self.afk.reset(now.wall_ms);
+        if user_activity {
+            self.afk.note_activity(now.wall_ms);
+        }
+        self.window = None;
+        let app = os.frontmost().or_else(|| self.app.clone());
+        self.app = None;
+        if let Some(app) = app {
+            self.activated(os, now, app);
+        }
+        self.afk_tick(os, now);
+    }
+
+    fn watch_current(&mut self, os: &mut dyn Os) {
+        match &self.app {
+            Some(app) if self.status.accessibility && !(self.cfg.skip_window)(&app.app_id) => {
+                os.watch(Some(app))
+            }
+            _ => os.watch(None),
+        }
+    }
+
+    fn refresh_window(&mut self, os: &mut dyn Os, now: Now) {
+        self.window_dirty = false;
+        let Some(app) = self.app.clone() else {
+            return;
+        };
+        if !self.status.accessibility {
+            // Without the grant only app, idle, lock and sleep are recorded.
+            self.window = None;
+            return;
+        }
+        let obs = if (self.cfg.skip_window)(&app.app_id) {
+            // Never read: a browser's title can't be checked against the domain rules, and an
+            // excluded app's title has no business being read at all.
+            self.status.windows_not_read += 1;
+            doc::blank_window(&app.app_id)
+        } else {
+            self.status.window_reads += 1;
+            match os.read_window(&app) {
+                WindowRead::Window(snap) => doc::window_obs(&app.app_id, &snap, &self.cfg.strings),
+                WindowRead::NoWindow => doc::blank_window(&app.app_id),
+                WindowRead::NotAllowed => {
+                    self.status.accessibility = false;
+                    os.watch(None);
+                    self.window = None;
+                    return;
+                }
+                WindowRead::Failed => {
+                    self.status.window_read_failures += 1;
+                    match &self.window {
+                        Some(w) if w.app_id == app.app_id => w.clone(),
+                        _ => doc::blank_window(&app.app_id),
+                    }
+                }
+            }
+        };
+        self.send_window(now, obs);
+    }
+
+    fn afk_tick(&mut self, os: &mut dyn Os, now: Now) {
+        if !self.recording() {
+            return;
+        }
+        let secs = os.seconds_since_input();
+        let held = self.afk.past_timeout(secs) && os.display_sleep_prevented();
+        for (ts, idle) in self.afk.update(now.wall_ms, secs, held) {
+            self.sink.send(Signal::Heartbeat(Heartbeat {
+                bucket: self.afk_bucket.clone(),
+                ts,
+                obs: Observation::Afk {
+                    status: if idle { AfkObs::Idle } else { AfkObs::Active },
+                },
+            }));
+        }
+    }
+
+    fn send_app(&mut self, now: Now) {
+        let Some(app) = &self.app else { return };
+        self.sink.send(Signal::Heartbeat(Heartbeat {
+            bucket: self.app_bucket.clone(),
+            ts: now.wall_ms,
+            obs: Observation::App(AppObs {
+                app_id: app.app_id.clone(),
+                app_name: app.name.clone(),
+            }),
+        }));
+    }
+
+    fn send_window(&mut self, now: Now, obs: WindowObs) {
+        self.sink.send(Signal::Heartbeat(Heartbeat {
+            bucket: self.window_bucket.clone(),
+            ts: now.wall_ms,
+            obs: Observation::Window(obs.clone()),
+        }));
+        self.window = Some(obs);
+    }
+
+    fn send_system(&mut self, ts: Ms, transition: SystemTransition) {
+        self.sink.send(Signal::System(SystemSignal {
+            bucket: self.system_bucket.clone(),
+            ts,
+            transition,
+        }));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use solo_capture::CollectSink;
+    use std::collections::HashMap;
+
+    /// A scripted OS: answers from fields, and counts what was asked.
+    #[derive(Default)]
+    pub struct FakeOs {
+        pub trusted: bool,
+        pub front: Option<AppInfo>,
+        pub windows: HashMap<i32, WindowRead>,
+        pub idle_secs: f64,
+        pub assertion: bool,
+        pub locked: Option<bool>,
+        pub reads: Vec<String>,
+        pub watched: Vec<Option<String>>,
+        pub assertion_queries: u64,
+    }
+
+    impl Os for FakeOs {
+        fn ax_trusted(&mut self) -> bool {
+            self.trusted
+        }
+        fn read_window(&mut self, app: &AppInfo) -> WindowRead {
+            self.reads.push(app.app_id.clone());
+            if !self.trusted {
+                return WindowRead::NotAllowed;
+            }
+            self.windows
+                .get(&app.pid)
+                .cloned()
+                .unwrap_or(WindowRead::NoWindow)
+        }
+        fn watch(&mut self, app: Option<&AppInfo>) {
+            self.watched.push(app.map(|a| a.app_id.clone()));
+        }
+        fn seconds_since_input(&mut self) -> f64 {
+            self.idle_secs
+        }
+        fn display_sleep_prevented(&mut self) -> bool {
+            self.assertion_queries += 1;
+            self.assertion
+        }
+        fn screen_locked(&mut self) -> Option<bool> {
+            self.locked
+        }
+        fn frontmost(&mut self) -> Option<AppInfo> {
+            self.front.clone()
+        }
+    }
+
+    pub fn app(id: &str, pid: i32) -> AppInfo {
+        AppInfo {
+            app_id: id.into(),
+            name: id.rsplit('.').next().unwrap().into(),
+            pid,
+        }
+    }
+
+    pub fn window(title: &str, doc: Option<&str>, edited: bool) -> WindowRead {
+        WindowRead::Window(WindowSnapshot {
+            title: Some(title.into()),
+            document: doc.map(Into::into),
+            close_button_edited: Some(edited),
+            window_edited: None,
+        })
+    }
+
+    fn skip_browsers() -> SkipWindow {
+        Arc::new(|id: &str| {
+            let id = id.to_ascii_lowercase();
+            id == "com.apple.safari"
+                || id == "com.google.chrome"
+                || id == "com.apple.keychainaccess"
+        })
+    }
+
+    pub fn core(sink: &Arc<CollectSink>, t: Ms) -> WatcherCore {
+        let cfg = Config::new("h", skip_browsers(), DocStrings::english());
+        WatcherCore::new(cfg, sink.clone(), at(t))
+    }
+
+    pub fn at(t: Ms) -> Now {
+        Now {
+            wall_ms: t,
+            mono_ms: t,
+        }
+    }
+
+    fn kinds(signals: &[Signal]) -> Vec<String> {
+        signals
+            .iter()
+            .map(|s| match s {
+                Signal::Heartbeat(h) => match &h.obs {
+                    Observation::App(a) => format!("app {}", a.app_id),
+                    Observation::Window(w) => format!(
+                        "window {} {:?}{}{}",
+                        w.app_id,
+                        w.title,
+                        if w.edited { " edited" } else { "" },
+                        if w.untitled { " untitled" } else { "" }
+                    ),
+                    Observation::Afk { status } => format!("afk {status:?} @{}", h.ts),
+                    Observation::Browser(_) => "browser".into(),
+                },
+                Signal::System(s) => format!("system {:?} @{}", s.transition, s.ts),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn start_reports_app_window_and_idle() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        os.windows.insert(10, window("Untitled", None, true));
+        let mut c = core(&sink, 1_000);
+        c.start(&mut os, at(1_000));
+        assert_eq!(
+            kinds(&sink.take()),
+            [
+                "app com.apple.TextEdit",
+                "window com.apple.TextEdit \"Untitled\" edited untitled",
+                "afk Active @1000",
+            ]
+        );
+        assert_eq!(os.watched, [Some("com.apple.TextEdit".to_string())]);
+        assert_eq!(
+            os.assertion_queries, 0,
+            "no assertion query while input is recent"
+        );
+    }
+
+    #[test]
+    fn a_locked_screen_at_start_is_reported_and_nothing_else_is_sent() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            locked: Some(true),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        assert_eq!(kinds(&sink.take()), ["system Lock @0"]);
+        for s in 1..=10 {
+            c.tick(&mut os, at(s * 1000));
+        }
+        assert!(sink.take().is_empty(), "nothing while locked");
+        assert!(os.reads.is_empty(), "no window is read while locked");
+        // A missed unlock is caught from the session within lock_poll_ticks.
+        os.locked = Some(false);
+        for s in 11..=30 {
+            c.tick(&mut os, at(s * 1000));
+        }
+        let k = kinds(&sink.take());
+        assert_eq!(k[0], "system Unlock @30000");
+        assert!(k.contains(&"app com.apple.TextEdit".to_string()), "{k:?}");
+    }
+
+    #[test]
+    fn browsers_and_excluded_apps_are_never_read() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        os.windows.insert(
+            20,
+            window("PLANTED bank statement", Some("file:///x"), false),
+        );
+        os.windows
+            .insert(30, window("PLANTED keychain", None, false));
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        os.reads.clear();
+        c.activated(&mut os, at(1000), app("com.google.Chrome", 20));
+        for s in 2..=12 {
+            c.window_changed();
+            c.tick(&mut os, at(s * 1000));
+        }
+        c.activated(&mut os, at(13_000), app("com.apple.keychainaccess", 30));
+        c.tick(&mut os, at(14_000));
+        assert!(os.reads.is_empty(), "read {:?}", os.reads);
+        assert_eq!(
+            os.watched.last(),
+            Some(&None),
+            "no observer on a browser or an excluded app"
+        );
+        let k = kinds(&sink.take());
+        assert!(
+            k.contains(&"window com.google.Chrome \"\"".to_string()),
+            "{k:?}"
+        );
+        assert!(k.contains(&"window com.apple.keychainaccess \"\"".to_string()));
+        assert!(k.iter().all(|s| !s.contains("PLANTED")));
+        assert_eq!(c.status().windows_not_read, 13);
+    }
+
+    #[test]
+    fn without_accessibility_only_app_idle_lock_and_sleep_are_sent() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: false,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        os.windows.insert(10, window("secret.txt", None, false));
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        for s in 1..=10 {
+            c.tick(&mut os, at(s * 1000));
+        }
+        let k = kinds(&sink.take());
+        assert!(k.iter().all(|s| !s.starts_with("window")), "{k:?}");
+        assert!(k.iter().any(|s| s.starts_with("afk")));
+        assert!(os.reads.is_empty());
+        assert!(!c.status().accessibility);
+        // The grant arrives: windows start within trust_poll_ticks, without a restart.
+        os.trusted = true;
+        for s in 11..=30 {
+            c.tick(&mut os, at(s * 1000));
+        }
+        let k = kinds(&sink.take());
+        assert!(
+            k.contains(&"window com.apple.TextEdit \"secret.txt\"".to_string()),
+            "{k:?}"
+        );
+        assert!(c.status().accessibility);
+    }
+
+    #[test]
+    fn the_window_is_polled_slowly_and_read_at_once_after_a_notification() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        os.windows
+            .insert(10, window("a.txt", Some("file:///tmp/a.txt"), false));
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        os.reads.clear();
+        for s in 1..=10 {
+            c.tick(&mut os, at(s * 1000));
+        }
+        assert_eq!(os.reads.len(), 2, "every 5 ticks: {:?}", os.reads);
+        os.windows
+            .insert(10, window("a.txt", Some("file:///tmp/a.txt"), true));
+        c.window_changed();
+        c.tick(&mut os, at(11_000));
+        assert_eq!(os.reads.len(), 3);
+        let k = kinds(&sink.take());
+        assert!(k.contains(&"window com.apple.TextEdit \"a.txt\" edited".to_string()));
+        // Between reads the last observation is re-sent, so the event extends.
+        let windows = k.iter().filter(|s| s.starts_with("window")).count();
+        assert_eq!(windows, 11);
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_last_window_of_the_same_app() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        os.windows.insert(10, window("a.txt", None, false));
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        os.windows.insert(10, WindowRead::Failed);
+        c.window_changed();
+        c.tick(&mut os, at(1000));
+        let k = kinds(&sink.take());
+        assert!(
+            k.contains(&"window com.apple.TextEdit \"a.txt\"".to_string()),
+            "{k:?}"
+        );
+        assert_eq!(c.status().window_read_failures, 1);
+    }
+
+    #[test]
+    fn lock_unlock_sleep_wake() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        c.lock(&mut os, at(1000));
+        c.lock(&mut os, at(1500));
+        c.tick(&mut os, at(2000));
+        c.unlock(&mut os, at(3000));
+        let k = kinds(&sink.take());
+        assert_eq!(k[0], "system Lock @1000");
+        assert_eq!(
+            k[1], "system Unlock @3000",
+            "one Lock, nothing while locked: {k:?}"
+        );
+        assert!(k[2..].contains(&"app com.apple.TextEdit".to_string()));
+        assert!(k[2..].contains(&"afk Active @3000".to_string()), "{k:?}");
+        c.sleep(at(4000));
+        c.tick(&mut os, at(5000));
+        os.front = Some(app("com.apple.Preview", 11));
+        c.wake(&mut os, at(9000));
+        let k = kinds(&sink.take());
+        assert_eq!(k[0], "system Sleep @4000");
+        assert_eq!(k[1], "system Wake @9000");
+        assert!(
+            k.contains(&"app com.apple.Preview".to_string()),
+            "re-read at wake: {k:?}"
+        );
+        // Fast user switching locks too, and the two sources combine into one state.
+        c.session_active(&mut os, at(10_000), false);
+        c.lock(&mut os, at(10_500));
+        c.unlock(&mut os, at(11_000));
+        c.session_active(&mut os, at(12_000), true);
+        let k: Vec<String> = kinds(&sink.take())
+            .into_iter()
+            .filter(|s| s.starts_with("system"))
+            .collect();
+        assert_eq!(k, ["system Lock @10000", "system Unlock @12000"]);
+    }
+
+    #[test]
+    fn clock_jumps_are_reported() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs::default();
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        c.tick(
+            &mut os,
+            Now {
+                wall_ms: 1000 - 3_600_000,
+                mono_ms: 1000,
+            },
+        );
+        let k = kinds(&sink.take());
+        assert_eq!(
+            k[0],
+            format!(
+                "system ClockJump {{ delta_ms: -3600000 }} @{}",
+                1000 - 3_600_000
+            )
+        );
+    }
+
+    #[test]
+    fn idle_asks_about_assertions_only_past_the_timeout() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            front: Some(app("com.apple.TextEdit", 10)),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        for s in 1..=299 {
+            os.idle_secs = s as f64;
+            c.tick(&mut os, at(s * 1000));
+        }
+        assert_eq!(os.assertion_queries, 0);
+        os.assertion = true;
+        os.idle_secs = 400.0;
+        c.tick(&mut os, at(400_000));
+        assert_eq!(os.assertion_queries, 1);
+        assert!(!c.status().idle, "a video keeps the user active");
+        os.assertion = false;
+        os.idle_secs = 1000.0;
+        c.tick(&mut os, at(1_000_000));
+        assert!(c.status().idle);
+    }
+}

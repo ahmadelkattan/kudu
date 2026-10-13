@@ -27,6 +27,6 @@ windows-native-keyring-store = "1"
 
 [dev-dependencies]
 solo-fixtures.workspace = true
+# Decrypts SQLCipher pages independently, to look at the bytes on disk.
+solo-testkit.workspace = true
 tempfile = "3"
-# Used only by tests, to decrypt SQLCipher pages independently and look at the bytes on disk.
-aes = "0.9"

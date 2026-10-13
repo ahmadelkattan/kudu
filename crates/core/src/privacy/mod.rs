@@ -17,6 +17,15 @@ pub fn normalize_app_id(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
+/// How a browser's window time reads while its page is hidden: "Safari — page hidden".
+pub const PAGE_HIDDEN: &str = "page hidden";
+
+/// Whether `app_id` is a browser on the default list, whose windows fail closed.
+pub fn is_browser(app_id: &str) -> bool {
+    let id = normalize_app_id(app_id);
+    defaults::BROWSER_APPS.contains(&id.as_str())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DomainRule {
     /// `d`: the host is `d` or a subdomain of it.
@@ -130,6 +139,20 @@ impl Policy {
                 if self.url_excluded(&url) {
                     return EventData::Excluded;
                 }
+                if is_browser(&app_id) {
+                    // Browsers fail closed: the time counts under the browser, but its window's
+                    // title, URL and path are never kept. A page lands only through the
+                    // browser bucket, whose extension knows the URL and the private flag.
+                    return EventData::Window {
+                        app_id,
+                        title: String::new(),
+                        doc: None,
+                        url: None,
+                        domain: None,
+                        edited: false,
+                        untitled: false,
+                    };
+                }
                 let path = w.path.as_deref().map(str::trim).filter(|p| !p.is_empty());
                 let doc = match path {
                     Some(p) => Some(redact(p).into_owned()),
@@ -224,6 +247,58 @@ mod tests {
     }
 
     #[test]
+    fn browser_windows_fail_closed() {
+        let p = Policy::default();
+        for id in [
+            "com.apple.Safari",
+            "com.google.Chrome",
+            "msedge.exe",
+            "ORG.MOZILLA.FIREFOX",
+        ] {
+            let mut w = WindowObs {
+                app_id: id.into(),
+                title: "PLANTED page title".into(),
+                path: Some("/Users/x/PLANTED.html".into()),
+                url: Some("https://github.com/PLANTED".into()),
+                edited: true,
+                untitled: true,
+                private: false,
+            };
+            assert_eq!(
+                p.sanitize(&Observation::Window(w.clone())),
+                EventData::Window {
+                    app_id: normalize_app_id(id),
+                    title: String::new(),
+                    doc: None,
+                    url: None,
+                    domain: None,
+                    edited: false,
+                    untitled: false,
+                },
+                "{id}"
+            );
+            // Private and excluded-domain windows are still excluded, not merely hidden.
+            w.private = true;
+            assert_eq!(
+                p.sanitize(&Observation::Window(w.clone())),
+                EventData::Excluded
+            );
+            w.private = false;
+            w.url = Some("https://secure.chase.com/x".into());
+            assert_eq!(p.sanitize(&Observation::Window(w)), EventData::Excluded);
+            assert!(is_browser(id));
+        }
+        // The extension's browser bucket is unaffected: it is how a page lands.
+        let tab = Observation::Browser(BrowserObs {
+            url: "https://github.com/x".into(),
+            title: "solo".into(),
+            private: false,
+        });
+        assert!(matches!(p.sanitize(&tab), EventData::Browser { .. }));
+        assert!(!is_browser("com.apple.TextEdit"));
+    }
+
+    #[test]
     fn domain_rules() {
         let p = Policy::new(
             &["com.example.diary"],
@@ -297,8 +372,9 @@ mod tests {
     #[test]
     fn windows_are_normalised_and_redacted() {
         let p = Policy::default();
+        // A web app outside a browser (a site-specific app, say) keeps its normalised URL.
         let obs = Observation::Window(WindowObs {
-            app_id: "com.google.Chrome".into(),
+            app_id: "com.example.MailWrapper".into(),
             title: "Inbox - jane.doe@example.com - Gmail".into(),
             path: None,
             url: Some("https://mail.google.com/mail/u/0/?tab=rm#inbox".into()),
@@ -309,7 +385,7 @@ mod tests {
         assert_eq!(
             p.sanitize(&obs),
             EventData::Window {
-                app_id: "com.google.chrome".into(),
+                app_id: "com.example.mailwrapper".into(),
                 title: "Inbox - [email] - Gmail".into(),
                 doc: Some("https://mail.google.com/mail/u/0/".into()),
                 url: Some("https://mail.google.com/mail/u/0/".into()),

@@ -8,6 +8,8 @@
 //!
 //!     solo-budget [--duration SECS] [--flush-every SECS] [--json FILE] [--seed N]
 
+mod attach;
+
 use serde::Serialize;
 use solo_capture::*;
 use solo_core::key::{Key, MemoryKeyProvider};
@@ -26,7 +28,7 @@ const TARGET_RSS_MB: f64 = 40.0;
 const WARMUP_SECS: u64 = 3;
 /// The OS reports CPU time in whole milliseconds, so CPU percentiles are taken over windows
 /// of this many seconds (a resolution of 0.02% of a core) rather than single seconds.
-const CPU_WINDOW_SECS: usize = 5;
+pub(crate) const CPU_WINDOW_SECS: usize = 5;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,7 +52,13 @@ fn main() {
         println!(
             "solo-budget [--duration SECS (120)] [--flush-every SECS (1)] [--json FILE] [--seed N]"
         );
+        println!(
+            "solo-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH] [--json FILE] [--label TEXT]"
+        );
         return;
+    }
+    if args.iter().any(|a| a == "--pid") {
+        std::process::exit(attach::run(&args));
     }
     if args.iter().any(|a| a == "--child") {
         let dir = PathBuf::from(flag("--dir").expect("--dir"));
@@ -352,7 +360,7 @@ fn child(dir: &Path, secs: u64, seed: u64, flush_every: u64) {
     println!("STATS {}", serde_json::to_string(&stats).unwrap());
 }
 
-fn percentile<T: Copy + Default>(sorted: &[T], p: usize) -> T {
+pub(crate) fn percentile<T: Copy + Default>(sorted: &[T], p: usize) -> T {
     if sorted.is_empty() {
         return T::default();
     }

@@ -3,11 +3,11 @@
 
 use crate::model::{Bucket, EventData, StoredEvent};
 use crate::Ms;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use solo_capture::BucketKind;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Asleep,
@@ -25,7 +25,7 @@ impl State {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
     pub start: Ms,
     pub end: Ms,

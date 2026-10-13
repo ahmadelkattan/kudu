@@ -3,6 +3,7 @@
 //! they must also reach the events still in memory.
 
 use crate::heartbeat::{Engine, EngineConfig, EngineStats, Outcome};
+use crate::model::EventData;
 use crate::privacy::{normalize_app_id, Policy};
 use crate::store::{DeleteReport, Store};
 use crate::time::DAY_MS;
@@ -68,6 +69,11 @@ impl Recorder {
         self.engine.stats
     }
 
+    /// Whether the host is locked, and whether it is asleep, as the core last heard.
+    pub fn host_state(&self) -> (bool, bool) {
+        (self.engine.is_locked(), self.engine.is_asleep())
+    }
+
     /// Events waiting for the next flush.
     pub fn pending(&self) -> usize {
         self.engine.pending()
@@ -81,6 +87,13 @@ impl Recorder {
     }
 
     pub fn heartbeat(&mut self, hb: &Heartbeat) -> Result<Outcome> {
+        self.heartbeat_traced(hb).map(|(outcome, _)| outcome)
+    }
+
+    /// Like [`Recorder::heartbeat`], and also returns the data as it is kept, after the privacy
+    /// rules (`None` when the heartbeat was dropped). `solo probe` shows exactly this, never
+    /// the raw observation.
+    pub fn heartbeat_traced(&mut self, hb: &Heartbeat) -> Result<(Outcome, Option<EventData>)> {
         if hb.obs.kind() != hb.bucket.kind {
             self.stats.invalid += 1;
             return Err(Error::Invalid(format!(
@@ -91,15 +104,16 @@ impl Recorder {
         }
         if self.paused_at(hb.ts)? {
             self.stats.dropped_paused += 1;
-            return Ok(Outcome::Dropped);
+            return Ok((Outcome::Dropped, None));
         }
         if !self.engine.accepts_heartbeats() {
             // Locked or asleep: nothing is recorded, so the observation isn't even read.
-            return Ok(self.engine.drop_heartbeat());
+            return Ok((self.engine.drop_heartbeat(), None));
         }
         let bucket = normalize_bucket(&hb.bucket);
         let data = self.policy.sanitize(&hb.obs);
-        Ok(self.engine.heartbeat(&bucket, hb.ts, data))
+        let outcome = self.engine.heartbeat(&bucket, hb.ts, data.clone());
+        Ok((outcome, Some(data)))
     }
 
     pub fn system(&mut self, s: &SystemSignal) -> Result<()> {

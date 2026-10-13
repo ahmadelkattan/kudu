@@ -6,23 +6,11 @@ use solo_core::time::{local, local_midnight, Date, TimeZone, DAY_MS, MINUTE_MS};
 use solo_core::Ms;
 use std::error::Error;
 
+pub use solo_daemon::zone::LocalZone;
+
 /// The setting `ingest` writes with the fixture's own range, read back by `metrics` and
 /// `timeline` so they default to the ingested week without the core knowing about fixtures.
 pub const SETTING_FIXTURE: &str = "fixture";
-
-/// The OS's local time zone, read through `chrono`.
-pub struct LocalZone;
-
-impl TimeZone for LocalZone {
-    fn offset_ms(&self, utc: Ms) -> Ms {
-        use chrono::TimeZone as _;
-        let utc_dt = chrono::DateTime::from_timestamp_millis(utc).expect("timestamp in range");
-        chrono::Local
-            .offset_from_utc_datetime(&utc_dt.naive_utc())
-            .local_minus_utc() as Ms
-            * 1000
-    }
-}
 
 pub fn now_ms() -> Ms {
     std::time::SystemTime::now()
@@ -54,9 +42,11 @@ pub fn day_range(tz: &dyn TimeZone, date: Date) -> (Ms, Ms) {
 
 /// `metrics`' default range: the fixture's own week if the store was filled by `ingest`, else
 /// the local Monday-to-Monday week containing now.
-pub fn week_range(store: &Store, tz: &dyn TimeZone) -> Result<(Ms, Ms), Box<dyn Error>> {
-    if let Some(r) = fixture_range(store)? {
-        return Ok(r);
+pub fn week_range(store: Option<&Store>, tz: &dyn TimeZone) -> Result<(Ms, Ms), Box<dyn Error>> {
+    if let Some(store) = store {
+        if let Some(r) = fixture_range(store)? {
+            return Ok(r);
+        }
     }
     let today = local(tz, now_ms()).date;
     let monday = Date::from_days(today.days() - today.weekday() as i64);

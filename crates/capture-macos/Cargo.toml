@@ -1,0 +1,101 @@
+[package]
+name = "solo-capture-macos"
+description = "macOS capture: frontmost app, focused window and document (Accessibility), idle, lock, sleep and clock jumps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+solo-capture.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSBundle",
+    "NSDictionary",
+    "NSDistributedNotificationCenter",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSPathUtilities",
+    "NSString",
+    "NSURL",
+    "NSValue",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "NSRunningApplication",
+    "NSWorkspace",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "CFArray",
+    "CFDate",
+    "CFDictionary",
+    "CFNumber",
+    "CFRunLoop",
+    "CFString",
+] }
+objc2-application-services = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "objc2",
+    "HIServices",
+    "AXError",
+    "AXUIElement",
+    "AXAttributeConstants",
+    "AXNotificationConstants",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGEventSource",
+    "CGEventTypes",
+] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "pwr_mgt"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+# The in-process tests run the watcher's signals through the real recorder into an encrypted
+# store and scan its pages. The core never depends on this crate; only these tests use the core.
+solo-core.workspace = true
+solo-testkit.workspace = true
+tempfile = "3"
+
+[[test]]
+name = "appkit_live"
+harness = false
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The in-process AppKit tests: real NSDocument windows in the test process itself.
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "NSApplication",
+    "NSDocument",
+    "NSEvent",
+    "NSGraphics",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSWindow",
+    "NSWindowController",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSDate",
+    "NSError",
+    "NSGeometry",
+    "NSRunLoop",
+    "NSString",
+    "NSURL",
+] }
