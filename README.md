@@ -126,7 +126,7 @@ What the tests prove, and how each one is known to be able to fail, is in the se
 To re-prove the second part, break the design on purpose and watch the right tests fail:
 
 ```sh
-python3 scripts/mutation-check.py         # 42 deliberate breakages, each must be caught
+python3 scripts/mutation-check.py         # 43 deliberate breakages, each must be caught
 scripts/test-secret-check.sh              # the pre-commit secret check refuses what it should
 ```
 

@@ -218,4 +218,9 @@ pub const BROWSER_APPS: &[&str] = &[
     "org.mozilla.librewolf",
     "librewolf.exe",
     "io.orion.browser",
+    // Exam and kiosk browsers (Safe Exam Browser was frontmost on the first real hour, I2)
+    "org.safeexambrowser.safeexambrowser",
+    "safeexambrowser.exe",
+    "com.respondus.lockdownbrowser",
+    "lockdownbrowser.exe",
 ];

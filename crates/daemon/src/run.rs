@@ -144,6 +144,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         policy: Some(policy.clone()),
     });
     let host = service.host().to_string();
+    let has_store = service.store_error().is_none();
     if let Some(e) = service.store_error() {
         log(format!(
             "started without a store (nothing is recorded): {e}"
@@ -195,7 +196,12 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
             .start(Arc::new(ChannelSink(Mutex::new(tx.clone()))))
             .map_err(|e| e.to_string())?;
         log(format!(
-            "recording on {host}; store {}; socket {}; accessibility {}",
+            "{} on {host}; store {}; socket {}; accessibility {}",
+            if has_store {
+                "recording"
+            } else {
+                "watching, not recording (no store)"
+            },
             paths.db.display(),
             paths.socket.display(),
             if watcher.permission() == solo_capture::Permission::Granted {
@@ -212,7 +218,8 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         log(format!(
-            "no watcher for this OS yet (I3); the socket and store work, nothing is captured. host {host}"
+            "no watcher for this OS yet (I3); the socket works, nothing is captured. host {host}, store {}",
+            if has_store { "open" } else { "not open" }
         ));
         let handle = service.spawn(rx);
         let tick_tx = tx.clone();

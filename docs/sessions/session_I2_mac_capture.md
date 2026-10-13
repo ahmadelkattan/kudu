@@ -11,7 +11,9 @@ clock jumps, through I1's core, into the encrypted store. It flushes every 5 s, 
 CLI over a private Unix socket, and runs as a LaunchAgent that launchd restarts after `kill -9`
 (283 ms later, 5.0 s lost). Browsers fail closed in the core and in the watcher: a page title
 with a planted string, in a real Chrome, never reached the file. Every new piece of the design
-is guarded by the mutation check (42/42 caught, 19 of them new): BUDGET_HEADLINE.
+is guarded by the mutation check (43 mutations, 20 of them new). Over an hour under launchd,
+with a real Keychain key, the daemon used **0.038% of one core, at most 9.2 MB and 0.91
+wakeups a second**, inside the targets (0.5%, 30 MB, 2/s) by 13×, 3× and 2×.
 
 **What could not be done here, and why.** Accessibility was **not granted** to the terminal
 this session ran in (nor Automation of TextEdit, Preview or Safari), and Solo Dev.app can't be
@@ -47,7 +49,7 @@ and Windows; budget 0.055% CPU / 5.1 MB on macOS Intel, 0.021% / 7.3 MB on Apple
 
 | piece | where | what it does |
 |---|---|---|
-| browsers fail closed | `crates/core/src/privacy` | a browser's window never keeps a title, URL or path (after the private and excluded-domain checks, which still exclude it); pages land only through the extension's browser bucket (I4). 52 browser ids for macOS and Windows. Rendered as "<browser> — page hidden" |
+| browsers fail closed | `crates/core/src/privacy` | a browser's window never keeps a title, URL or path (after the private and excluded-domain checks, which still exclude it); pages land only through the extension's browser bucket (I4). 56 browser ids for macOS and Windows. Rendered as "<browser> — page hidden" |
 | the watcher | `crates/capture-macos` | `core.rs`: the state machine, behind an `Os` trait, so the whole design runs on any OS with a fake OS. `afk.rs`: idle with back-dating and bridging. `doc.rs`: path, edited, untitled per app. `clock.rs`, `assertions.rs`. `macos/`: NSWorkspace, distributed notifications, AX reads and observers, the 1 s timer with 0.5 s tolerance, all on the main run loop |
 | the daemon | `crates/daemon` | one recorder thread owns the store; watcher signals, the tick and socket requests reach it on one channel. Socket server and client, JSON lines, probe, one-daemon-per-store lock, SIGTERM handling, host name, LaunchAgent plist and `launchctl` |
 | the CLI | `crates/cli` | `solo daemon`, `install`, `uninstall`, `probe`; `status` shows the daemon; every data command goes through the socket while the daemon runs, and opens the store directly (under the same lock) otherwise |
@@ -59,7 +61,7 @@ and Windows; budget 0.055% CPU / 5.1 MB on macOS Intel, 0.021% / 7.3 MB on Apple
 ## What is proven
 
 "Caught" means `scripts/mutation-check.py` broke that part of the design on purpose and the
-named tests failed. **Final run: MUTATION_RESULT.** I1's 23 are all still caught.
+named tests failed. **Final run: 43/43 caught** (20 new for I2). I1's 23 are all still caught.
 
 ### The tests the brief asked for
 
@@ -67,18 +69,23 @@ named tests failed. **Final run: MUTATION_RESULT.** I1's 23 are all still caught
 |---|---|---|---|
 | 1 | **App switches** (`e2e_1`): TextEdit, Finder, Preview and Chrome activated in turn, twice | **pass**: every switch landed with the right bundle id; latencies 13–47 ms, and 1.03 s for the very first (the daemon's first look) | it asserts each arrives within 2 s and is stored |
 | 2 | **Document state in TextEdit**, and Preview with a PDF (`e2e_2`) | **skipped: no Accessibility** for the terminal, and Automation of TextEdit and Preview never approved. The same states are **proven in-process** on real NSDocument windows (`appkit_live`: untitled → edited → saved path → edited → closed) | caught: the close button ignored; untitled ignoring `AXDocument` |
-| 3 | **Excluded app** (`e2e_3`): Keychain Access frontmost | FINAL_E2E_3. No stored event names it, no byte of the file (pages, WAL, raw) holds "keychain", its time is one excluded event. The planted *window title* part needs Accessibility (without it nothing reads titles at all); in-process, an excluded app's planted title is never read nor stored | caught: excluded apps recorded (I1); the watcher reading excluded windows |
+| 3 | **Excluded app** (`e2e_3`): Keychain Access frontmost | **failed once, not re-run**: Keychain Access didn't come to the front within 3 s while someone was using the Mac (the activation now retries five times). What the test checks: no stored event names it, no byte of the file (pages, WAL, raw) holds "keychain", its time is one excluded event. The planted *window title* part needs Accessibility (without it nothing reads titles at all); in-process, an excluded app's planted title is never read nor stored | caught: excluded apps recorded (I1); the watcher reading excluded windows |
 | 4 | **Browsers fail closed** (`e2e_4`, core `privacy.rs`): a page with a planted title and path in a separate Chrome instance; Safari and Chrome windows with planted titles and URLs into the store | **pass**: Chrome's time is recorded (≥ 4 s), the planted title and URL are in no decrypted page, WAL frame or raw byte, nor in the probe. Core: with no extension, no window title, URL or path of a browser lands, and a non-browser title in the same run proves the scans see titles | caught: browser windows keeping their page; the watcher reading browser windows |
 | 5 | **Redaction live** (`e2e_5`): a file whose name holds an email and a card number | **skipped** (no Accessibility, no Automation of TextEdit). **Proven in-process**: the saved NSDocument's path and title land as `report [email] [number].txt`, and neither planted string is in the file | caught: no redaction (I1) |
 | 6 | **Lock and sleep, injected** (`e2e_6`, `appkit_live`, unit tests) | **pass**: posted lock (the daemon's test-only names, same handler); nothing covers any instant inside the lock; one locked interval spans it; TextEdit recorded again after the unlock. Sleep and wake through the watcher's own handler (`macos::post(MacEvent::WillSleep)`) in `appkit_live`: asleep time recorded, nothing during it | caught: the watcher sending while locked; the lock state at start ignored; recording while locked (I1) |
 | 7 | **Crash and restart** (`e2e_7`): `kill -9` under launchd | **pass**: restarted 283 ms later with a new pid, `quick_check` and `cipher_integrity_check` pass, **5.0 s lost** (5031 ms between the kill and the last stored instant; the bound is a 5 s flush plus a 1.5 s tick) | caught: no flush every 5 s; KeepAlive off |
 | 8 | **IPC** (`e2e_8`, `daemon/tests/ipc.rs`, `server::tests`) | **pass**: directory 0700, socket 0600, database and WAL 0600; `solo pause` through the socket records nothing until `solo resume`; a second daemon on the same store refused; a malformed request answered with an error. **Another user's connection is refused**: unit test on the peer check (this Mac has no second user) | caught: any user may connect; socket readable by everyone; directory not private; a second daemon allowed |
-| 9 | **Budget, 60 minutes** | BUDGET_ROW | the harness exits non-zero when a target is missed |
-| 10 | **Other apps not heavier** | OTHER_APPS_ROW | — |
+| 9 | **Budget, 60 minutes** | **pass**: 0.038% of one core on average (p95 0.055%), RSS max 9.2 MB, 0.91 interrupt wakeups a second (p95 1.17), 23.7 SQLite pages a minute. The hour was mostly real use (someone was at the Mac) plus 23 scripted switches, and has no Accessibility share (not granted). Details below | the harness exits non-zero when a target is missed |
+| 10 | **Other apps not heavier** | **not run**: it switches apps for 20 minutes, and the Mac was in use. Without the grant the daemon touches no other app at all (no AX call, no observer), so it could only have measured noise. `scripts/other-apps-macos.py` is ready (checklist) | — |
 | 11 | **Everything from I1 still passes**, mutation check included | **pass**: all I1 tests, the three persona replays reproduce their keys with browsers failing closed, 23/23 I1 mutations caught | — |
 
 ### Also proven
 
+- **The in-process AppKit test** (`appkit_live`): passed on its full run (27 window reads, 7 AX
+  notifications received, excluded 1.9 s, locked 2.8 s, asleep 1.0 s, no planted string in any
+  byte). A later run inside `e2e-macos.sh` failed at "after typing" while someone was using the
+  Mac and the focus moved; each step now waits for its state (up to 6 s, keeping the test in
+  front) and says what was frontmost if it fails. Not re-run since.
 - **The watcher's design, with a fake OS** (`capture-macos/src/core.rs`, 9 tests): what's sent at
   start (the lock state from the session, the app, its window, idle); nothing sent and nothing
   read while locked or asleep; a missed unlock caught from the session within 30 ticks;
@@ -115,6 +122,14 @@ named tests failed. **Final run: MUTATION_RESULT.** I1's 23 are all still caught
 - **The daemon live**, by hand on this Mac: `solo daemon` in a scratch store, `solo status`
   (accessibility not granted, with the Monterey wording to fix it), `solo probe` showing Finder
   and Terminal switches as they happened, SIGTERM flushing and stopping, `solo timeline`.
+- **The real login item with the real Keychain**: the bundle's `solo install` created a key in
+  the login Keychain (a test account), launchd started the daemon, and it read the key with
+  no dialog; `solo uninstall` and `solo wipe --yes` (the same binary) removed the plist, the
+  database and the key, again with no dialog. Nothing of it is left on this Mac.
+- **The daemon never shows a Keychain dialog**: given a key owned by another binary (so
+  reading it needs your approval), the daemon started, raised no dialog (no SecurityAgent, the
+  frontmost app untouched), recorded nothing, and `solo status` said `STORE NOT OPEN` with
+  the reason.
 
 ## What is assumed and not yet proven
 
@@ -216,10 +231,64 @@ named tests failed. **Final run: MUTATION_RESULT.** I1's 23 are all still caught
 20. **Subagents**: one `mechanic-sonnet` run for the budget harness's attach mode (disjoint
     crate, written to a full spec). I read its diff, fixed the wakeup sum, and re-ran its tests.
     I wrote the watcher, the daemon, the privacy change, every other test and the docs.
+21. **Power assertions are listed every 5th tick while the user is past the timeout**, and
+    always on the look that would turn them idle (so a video is never taken for idle). Listing
+    them costs about 0.2 ms of CPU and an IPC to powerd; once a second while idle was needless.
+    Mutation 43 keeps the look-that-turns-idle check.
+22. **Exam and kiosk browsers are browsers** (Safe Exam Browser, Respondus LockDown Browser):
+    Safe Exam Browser was frontmost during the measured hour, and a browser not on the list
+    would have its page titles read once Accessibility is granted. The list is a deny-list;
+    `docs/MACOS_SIGNALS.md` says to add new ones.
 
 ## Budget numbers (this Mac)
 
-BUDGET_SECTION
+### The daemon, 60 minutes, measured from outside
+
+The release build in an ad-hoc-signed Solo Dev.app, run by launchd (a test label), with a real
+Keychain key (a test account), the 5 s flush and the 1 s tick. `solo-budget --pid` sampled it
+once a second from 15:27:30 to 16:27:34.
+
+| | measured | internal target | public promise |
+|---|---|---|---|
+| **CPU, average** | **0.038% of one core** (0.009% of the machine) | < 0.5% | < 1% |
+| CPU per 5 s window | p50 0.037%, p95 0.055%, max 0.095% | | |
+| **memory** | **RSS p50 6.0 MB, p95 8.1 MB, max 9.2 MB**; footprint max 3.8 MB | < 30 MB | < 100 MB |
+| **wakeups** | **0.91 a second** from interrupts, 0.39 of which woke the idle package; p95 per 5 s 1.17 | < 2/s | |
+| writes | 1,424 SQLite pages (23.7 a minute, about 98 KB a minute of logical WAL writes, ~140 MB a day if it ran 24 h); OS physical writes 1 KB a minute | | |
+
+**Verdict: PASS**, against every internal target and the public promise.
+
+**What the hour actually was.** The scripted workload (an app switch every 4–8 s across
+TextEdit, Finder, Preview, Notes, Safari and a separate Chrome on a local page) only switched
+when nobody had touched the Mac for 3 minutes, so it would never take the focus from a
+person. Someone used the Mac for most of the hour (switching paused 2,540 s of the 2,700 s
+switching phase), so this measured **real use** (Claude, Safe Exam Browser, RStudio, Chrome)
+plus 23 scripted switches: the daemon recorded 77 app switches in the hour (71 per active
+hour), 1:04 active and 0:12 idle. In the quiet phase the person touched the Mac at 16:19:10
+and left: the daemon recorded idle **from 16:19:10, the last input**, to 16:31:16, back-dated
+as designed. Also running during the hour: another Claude Code session (mpire's screenshot
+scripts, a headless Chrome) and, for about 4 minutes, a full `cargo test` here.
+
+**The tick held the pulse.** 4,585 ticks in 76 minutes; the longest gap 4.0 s, 11 ticks more
+than 2 s late, none past the 5 s pulse, so no event was split by a late tick. (I1's
+assumption; the first real day checks it again.)
+
+**Not in these numbers:** Accessibility (no window reads or observers without the grant) and
+typing by script (it needs Accessibility or Automation). I restarted the run once after
+6 minutes, when I changed the assertion polling (decision 21), so these numbers are for the
+final build.
+
+**Against I1.** I1's harness ran the core alone at 0.052% (flushing every second) and 0.018%
+(every 5 s), 4.9 MB. The whole daemon (watcher, socket, recorder, 5 s flush) runs at 0.038%:
+the capture adds about 0.02% of a core. Memory doubles to 9 MB because AppKit and Foundation
+are loaded; still a third of the 30 MB target.
+
+### Other apps
+
+Not measured (above). The daemon reads nothing from browsers by design, and nothing from any
+app without the grant; after the grant, `python3 scripts/other-apps-macos.py` compares an
+Electron app (VS Code, Slack, else Claude) and a separate Chrome, 5 minutes each with the
+daemon running and stopped.
 
 ## Dependencies and licences
 
@@ -228,7 +297,7 @@ New third-party crates, all macOS-only and from one project (objc2): `objc2` 0.6
 `objc2-core-foundation`, `objc2-application-services`, `objc2-core-graphics`,
 `objc2-core-services`, `objc2-io-kit`, `objc2-io-surface`, `objc2-security` 0.3.2 and
 `dispatch2` 0.3.1 (Zlib OR Apache-2.0 OR MIT). `libc` (MIT OR Apache-2.0) and `chrono` were
-already in the graph. `cargo deny check`: DENY_RESULT.
+already in the graph. `cargo deny check`: advisories ok, bans ok, licenses ok, sources ok.
 
 ## My real-day checklist
 

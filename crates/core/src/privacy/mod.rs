@@ -296,6 +296,7 @@ mod tests {
         });
         assert!(matches!(p.sanitize(&tab), EventData::Browser { .. }));
         assert!(!is_browser("com.apple.TextEdit"));
+        assert!(is_browser("org.safeexambrowser.SafeExamBrowser"));
     }
 
     #[test]

@@ -68,6 +68,7 @@ terminal, so no other app's window could be read: every row except the AppKit on
 | Notes | `com.apple.Notes` | yes, 4.9 | none (notes aren't files) | none | never | declared (no NSDocument classes): title only, e.g. the folder |
 | Finder | `com.apple.finder` | yes | none or a folder URL | none | never | expected |
 | Safari, Chrome and the other browsers | `com.apple.Safari`, `com.google.Chrome`, … | Safari, Chrome, Firefox | **never read** | — | — | **live**: e2e test 4 (Chrome page with a planted title) and `appkit_live` (a skipped window is never read) |
+| Safe Exam Browser, Respondus LockDown Browser | `org.safeexambrowser.safeexambrowser`, `com.respondus.lockdownbrowser` | Safe Exam Browser | **never read** (added after it was frontmost during the first real hour) | — | — | on the browser list |
 | Keychain Access, password managers | `com.apple.keychainaccess`, … | Keychain Access | **never read** | — | — | **live**: e2e test 3 |
 
 ## To fill the unverified rows
