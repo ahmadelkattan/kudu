@@ -543,6 +543,7 @@ dependencies = [
  "serde",
  "serde_json",
  "solo-capture",
+ "solo-fixtures",
  "tempfile",
  "thiserror",
  "windows-native-keyring-store",

@@ -135,7 +135,7 @@ fn replay(persona: PersonaId) {
         signals += 1;
         // The daemon flushes about once a second (four signals here); every 60 signals keeps
         // the replay fast while still writing tens of thousands of batches a week.
-        if signals % 60 == 0 {
+        if signals.is_multiple_of(60) {
             rec.flush().unwrap();
         }
     }
