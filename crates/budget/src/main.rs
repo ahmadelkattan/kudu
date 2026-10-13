@@ -542,7 +542,7 @@ fn print_report(r: &Report) {
     let pages = c["pages_written"].as_f64().unwrap_or(0.0);
     let kb_per_min = pages * (4096.0 + 24.0) / 1024.0 / (seconds / 60.0);
     println!(
-        "  writes    {} pages to the WAL: {:.0} KB a minute (~{:.0} MB a day); the OS reported {:.0} KB a minute reaching the disk",
+        "  writes    {} pages to the WAL: {:.0} KB a minute (~{:.0} MB a day); OS per-process physical writes: {:.0} KB a minute",
         pages,
         kb_per_min,
         kb_per_min * 60.0 * 24.0 / 1024.0,
