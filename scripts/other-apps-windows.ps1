@@ -1,6 +1,7 @@
-# Does the daemon make other apps heavier? Edge, with a fresh profile on a local page, measured
-# for -Minutes with a daemon running and then with it stopped; then Edge's own accessibility
-# page says whether its accessibility mode was ever switched on.
+# Does the daemon make other apps heavier? Edge, with a fresh profile on a local page: its own
+# accessibility page is read before any daemon runs (the control), then Edge is measured for
+# -Minutes with no daemon and -Minutes with one, and the page is read again: did the daemon
+# switch Edge's accessibility mode on?
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\other-apps-windows.ps1 [-Minutes 5]
 #
@@ -46,7 +47,7 @@ function TreeCpuSeconds {
     $total
 }
 
-function Measure($label) {
+function MeasureEdge($label) {
     # CPU over the window, as % of one core: the tree's CPU time at each 5 s sample, summed
     # over intervals so a helper that exits mid-way doesn't count negative.
     $samples = [Math]::Max(1, $Minutes * 12)
@@ -94,19 +95,20 @@ function A11yFlags {
 $daemon = $null
 $edgeProc = $null
 try {
-    $daemon = Start-Process -FilePath $exe -ArgumentList $daemonArgs -PassThru -WindowStyle Hidden `
-        -RedirectStandardError (Join-Path $scratch "daemon.err") -RedirectStandardOutput (Join-Path $scratch "daemon.out")
-    Start-Sleep -Seconds 3
+    # Edge first, with no daemon at all: its accessibility flags then are the control.
     $edgeProc = Start-Process -FilePath $edge -PassThru -ArgumentList @(
         "--user-data-dir=$edgeProfile", "--no-first-run", "--no-default-browser-check", "--disable-sync",
         "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=$Port", "--new-window", $page)
     Start-Sleep -Seconds 20
-    Write-Host (Measure "daemon running")
+    Write-Host "edge://accessibility before any daemon: $(A11yFlags)"
+    Write-Host (MeasureEdge "daemon stopped")
+    $daemon = Start-Process -FilePath $exe -ArgumentList $daemonArgs -PassThru -WindowStyle Hidden `
+        -RedirectStandardError (Join-Path $scratch "daemon.err") -RedirectStandardOutput (Join-Path $scratch "daemon.out")
+    Start-Sleep -Seconds 3
+    Write-Host (MeasureEdge "daemon running")
+    Write-Host "edge://accessibility after the daemon ran: $(A11yFlags)"
     Stop-Process -Id $daemon.Id -Force
     $daemon = $null
-    Start-Sleep -Seconds 3
-    Write-Host (Measure "daemon stopped")
-    Write-Host "edge://accessibility: $(A11yFlags)"
 }
 finally {
     if ($daemon) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
