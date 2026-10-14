@@ -744,8 +744,11 @@ fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
             match std::fs::remove_file(&exe) {
                 Ok(()) => {
                     println!("removed {}", exe.display());
-                    if let Some(dir) = exe.parent() {
-                        let _ = std::fs::remove_dir(dir);
+                    // Its folder, and the install folder above a test label's, once empty.
+                    for dir in exe.ancestors().skip(1).take(2) {
+                        if dir.starts_with(paths::windows_install_dir(&ACTIVE)?) {
+                            let _ = std::fs::remove_dir(dir);
+                        }
                     }
                     break;
                 }

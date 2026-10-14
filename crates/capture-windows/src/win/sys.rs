@@ -266,6 +266,53 @@ pub fn display_required() -> bool {
     status.is_ok() && state & ES_DISPLAY_REQUIRED != 0
 }
 
+/// Whether a screen saver has the screen: Windows' own (`SPI_GETSCREENSAVERRUNNING`), or any
+/// that switched the input to its own desktop ("Screen-saver"), as a vendor's OLED-care saver
+/// does. Nothing of the desktop can be seen then.
+pub fn screen_saver_running() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+        DESKTOP_CONTROL_FLAGS, UOI_NAME,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETSCREENSAVERRUNNING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut running = windows::core::BOOL(0);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENSAVERRUNNING,
+            0,
+            Some(&mut running as *mut _ as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_ok() && running.as_bool() {
+        return true;
+    }
+    unsafe {
+        // DESKTOP_READOBJECTS: enough to read the input desktop's name.
+        let Ok(desk) = OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(0x0001),
+        ) else {
+            return false;
+        };
+        let mut buf = [0u16; 64];
+        let mut need = 0u32;
+        let named = GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(desk.0),
+            UOI_NAME,
+            Some(buf.as_mut_ptr().cast()),
+            (buf.len() * 2) as u32,
+            Some(&mut need),
+        )
+        .is_ok();
+        let _ = CloseDesktop(desk);
+        named && wide_to_string(&buf).eq_ignore_ascii_case("Screen-saver")
+    }
+}
+
 /// The session's lock state (`WTSSessionInfoEx`): `Some(true)` when locked.
 pub fn session_locked() -> Option<bool> {
     // WTS_SESSIONSTATE_LOCK and _UNLOCK (the values are the other way round only on Windows 7

@@ -186,15 +186,16 @@ impl Drop for OfficeApp {
         let _ = self
             .ps
             .run("[void][Runtime.InteropServices.Marshal]::ReleaseComObject($app); Remove-Variable app, doc");
-        // Wait for the instance this test started to go.
+        // Wait for the instance this test started to go. The app wasn't running when the test
+        // began (else it was skipped), so any instance left is the test's own: if Quit didn't
+        // end it (a dialog nobody can answer), end it.
         let deadline = Instant::now() + Duration::from_secs(15);
-        while running(match self.app {
-            WORD => WORD,
-            EXCEL => EXCEL,
-            _ => POWERPOINT,
-        }) && Instant::now() < deadline
-        {
+        while running(self.app) && Instant::now() < deadline {
             sleep(300);
+        }
+        for pid in kudu_e2e::pids_of(self.app) {
+            eprintln!("{}: the test's instance didn't quit; ending it", self.app);
+            kill_tree(pid);
         }
     }
 }
@@ -625,12 +626,26 @@ fn e2e_6_nothing_recorded_while_locked_or_asleep() {
     const WM_POWERBROADCAST: u32 = 0x0218;
     const PBT_APMSUSPEND: usize = 4;
     const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
-    let Some(guard) = Guard::new() else { return };
+    // Without the UI (a screen saver, someone at the laptop) the test runs on the idle
+    // heartbeats alone; with it, two test windows are switched to and fro as well.
+    let guard = Guard::optional();
     let _front = RestoreFront::new();
     let s = Scratch::new("lock");
     let d = TestDaemon::start(&s);
-    let a = TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]);
-    let b = TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]);
+    let wins = guard.as_ref().map(|_| {
+        (
+            TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]),
+            TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]),
+        )
+    });
+    let activate = |h: Option<isize>| {
+        if let (Some(g), Some(h)) = (&guard, h) {
+            g.check();
+            assert!(ui::activate(h), "a test window never came to the front");
+        }
+    };
+    let a = wins.as_ref().map(|w| w.0.hwnd);
+    let b = wins.as_ref().map(|w| w.1.hwnd);
     let w = d.watcher_window();
     let mut spans = Vec::new();
     for (what, start, end) in [
@@ -645,26 +660,26 @@ fn e2e_6_nothing_recorded_while_locked_or_asleep() {
             (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC),
         ),
     ] {
-        guard.check();
-        assert!(ui::activate(a.hwnd));
+        activate(a);
         sleep(3000);
         assert!(post_to(w, start.0, start.1));
         wait_status(&d.paths, what, |st| st.locked || st.asleep);
         let from = now_ms();
-        for h in [b.hwnd, a.hwnd, b.hwnd, a.hwnd] {
-            guard.check();
-            ui::activate(h);
+        for h in [b, a, b, a] {
+            activate(h);
             sleep(1500);
         }
         let to = now_ms();
         assert!(post_to(w, end.0, end.1));
         wait_status(&d.paths, "the end of it", |st| !st.locked && !st.asleep);
-        assert!(ui::activate(b.hwnd));
+        activate(b);
         sleep(3000);
         spans.push((what, from, to));
     }
-    a.close();
-    b.close();
+    if let Some((a, b)) = wins {
+        a.close();
+        b.close();
+    }
     drop(_front);
     d.stop();
     let events = stored_events(&s);
@@ -693,9 +708,16 @@ fn e2e_6_nothing_recorded_while_locked_or_asleep() {
             m.event.start,
             m.event.end
         );
+        let resumed = |e: &kudu_core::model::StoredEvent| match &e.event.data {
+            EventData::App { app_id, .. } => guard.is_none() || app_id == "e2e-b.exe",
+            EventData::Afk { .. } => guard.is_none(),
+            _ => false,
+        };
         assert!(
-            events.iter().any(|e| e.event.start >= to - 500
-                && matches!(&e.event.data, EventData::App { app_id, .. } if app_id == "e2e-b.exe")),
+            events
+                .iter()
+                .filter(|e| e.event.start >= to - 500)
+                .any(resumed),
             "recording resumed after {what}"
         );
     }
@@ -714,7 +736,7 @@ fn pid_of(paths: &kudu_daemon::paths::Paths) -> Option<u32> {
 #[test]
 #[ignore]
 fn e2e_7_taskkill_under_the_supervisor() {
-    let Some(guard) = Guard::new() else { return };
+    let guard = Guard::optional();
     let _front = RestoreFront::new();
     let s = Scratch::new("crash");
     let mut sup = Command::new(kudu_bin())
@@ -727,13 +749,23 @@ fn e2e_7_taskkill_under_the_supervisor() {
         .expect("the supervisor");
     let paths = s.paths();
     wait_for_socket(&paths, Duration::from_secs(20));
-    let a = TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]);
-    let b = TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]);
+    let wins = guard.as_ref().map(|_| {
+        (
+            TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]),
+            TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]),
+        )
+    });
     let pid1 = pid_of(&paths).unwrap();
-    for h in [a.hwnd, b.hwnd, a.hwnd, b.hwnd, a.hwnd, b.hwnd] {
-        guard.check();
-        ui::activate(h);
-        sleep(1100);
+    match (&guard, &wins) {
+        (Some(g), Some((a, b))) => {
+            for h in [a.hwnd, b.hwnd, a.hwnd, b.hwnd, a.hwnd, b.hwnd] {
+                g.check();
+                ui::activate(h);
+                sleep(1100);
+            }
+        }
+        // No UI: the idle heartbeats (one a second while idle) are what is recorded.
+        _ => sleep(6600),
     }
     // Somewhere inside a flush interval.
     sleep((now_ms() % 4000) as u64);
@@ -761,7 +793,9 @@ fn e2e_7_taskkill_under_the_supervisor() {
         }
     };
     let restarted_after = now_ms() - kill_at;
-    ui::activate(a.hwnd);
+    if let Some((a, _)) = &wins {
+        ui::activate(a.hwnd);
+    }
     sleep(2500);
     let mut c = kudu_daemon::client::Client::connect(&paths)
         .unwrap()
@@ -778,8 +812,10 @@ fn e2e_7_taskkill_under_the_supervisor() {
         );
         sleep(100);
     };
-    a.close();
-    b.close();
+    if let Some((a, b)) = wins {
+        a.close();
+        b.close();
+    }
     drop(_front);
     assert!(
         sup_status.success(),
@@ -791,12 +827,14 @@ fn e2e_7_taskkill_under_the_supervisor() {
         .expect("integrity after taskkill /F");
     drop(store);
     let events = stored_events(&s);
+    // How far the store covers up to the kill. An event that continued across the restart (the
+    // same state, within the pulse) covers it up to the kill.
     let last_before = events
         .iter()
-        .filter(|e| e.event.end <= kill_at)
-        .map(|e| e.event.end)
+        .filter(|e| e.event.start <= kill_at)
+        .map(|e| e.event.end.min(kill_at))
         .max()
-        .unwrap();
+        .expect("events before the kill");
     let lost = kill_at - last_before;
     eprintln!("pid {pid1} killed, pid {pid2} answered {restarted_after} ms later; lost {lost} ms");
     assert!(
@@ -903,7 +941,7 @@ fn e2e_7b_install_and_uninstall_the_login_item() {
 #[test]
 #[ignore]
 fn e2e_8_pipe_acl_second_daemon_and_pause() {
-    let Some(guard) = Guard::new() else { return };
+    let guard = Guard::optional();
     let _front = RestoreFront::new();
     let s = Scratch::new("ipc");
     let d = TestDaemon::start(&s);
@@ -913,7 +951,7 @@ fn e2e_8_pipe_acl_second_daemon_and_pause() {
     let dacl = sddl.split("D:").nth(1).expect("a DACL");
     let trustees: Vec<&str> = dacl
         .split(')')
-        .filter(|a| a.starts_with('('))
+        .filter(|a| a.contains('('))
         .map(|a| a.rsplit(';').next().unwrap())
         .collect();
     assert!(!trustees.is_empty());
@@ -951,25 +989,38 @@ fn e2e_8_pipe_acl_second_daemon_and_pause() {
         );
         String::from_utf8_lossy(&out.stdout).to_string()
     };
-    let a = TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]);
-    let b = TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]);
-    ui::activate(a.hwnd);
+    let wins = guard.as_ref().map(|_| {
+        (
+            TestWindow::start(&s.0, "e2e-a.exe", &["--title", "e2e window a"]),
+            TestWindow::start(&s.0, "e2e-b.exe", &["--title", "e2e window b"]),
+        )
+    });
+    let activate = |pick: fn(&(TestWindow, TestWindow)) -> isize| {
+        if let (Some(g), Some(w)) = (&guard, &wins) {
+            g.check();
+            ui::activate(pick(w));
+        }
+    };
+    let a = |w: &(TestWindow, TestWindow)| w.0.hwnd;
+    let b = |w: &(TestWindow, TestWindow)| w.1.hwnd;
+    activate(a);
     sleep(2000);
     assert!(cli(&["pause"]).contains("paused"));
     let paused_at = now_ms();
-    for h in [b.hwnd, a.hwnd, b.hwnd] {
-        guard.check();
-        ui::activate(h);
+    for h in [b, a, b] {
+        activate(h);
         sleep(1500);
     }
     let resumed_at = now_ms();
     assert!(cli(&["resume"]).contains("resumed"));
-    ui::activate(b.hwnd);
+    activate(b);
     sleep(2500);
     let status = cli(&["status"]);
     assert!(status.contains("daemon: running"), "{status}");
-    a.close();
-    b.close();
+    if let Some((a, b)) = wins {
+        a.close();
+        b.close();
+    }
     drop(_front);
     d.stop();
     let events = stored_events(&s);
@@ -982,5 +1033,12 @@ fn e2e_8_pipe_acl_second_daemon_and_pause() {
             assert!(!inside, "recorded while paused: {:?}", e.event);
         }
     }
-    assert!(app_ms(&events, "e2e-b.exe") > 0, "recording resumed");
+    if guard.is_some() {
+        assert!(app_ms(&events, "e2e-b.exe") > 0, "recording resumed");
+    } else {
+        assert!(
+            events.iter().any(|e| e.event.start >= resumed_at - 500),
+            "recording resumed"
+        );
+    }
 }

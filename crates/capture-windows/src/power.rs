@@ -82,6 +82,13 @@ impl SleepState {
     }
 }
 
+/// Whether a display-required request means someone is watching (a call or a video) and so
+/// is not idle. Not while a screen saver has the screen: nobody watches a call behind it, and a
+/// keep-awake tool holding the display on must not keep a user who left "active" forever.
+pub fn watching(display_required: bool, screen_saver: bool) -> bool {
+    display_required && !screen_saver
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +126,16 @@ mod tests {
         s.display(DISPLAY_OFF, 200_000);
         assert_eq!(s.input_seen(300_000), None);
         assert!(s.asleep());
+    }
+
+    #[test]
+    fn a_display_request_counts_only_while_no_screen_saver_runs() {
+        assert!(watching(true, false), "a call or a video");
+        assert!(
+            !watching(true, true),
+            "behind a screen saver nobody watches"
+        );
+        assert!(!watching(false, false));
+        assert!(!watching(false, true));
     }
 }

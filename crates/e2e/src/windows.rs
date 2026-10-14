@@ -333,9 +333,12 @@ pub fn app_ms(events: &[StoredEvent], app: &str) -> i64 {
 pub struct Ps {
     child: Child,
     stdin: ChildStdin,
-    out: BufReader<std::process::ChildStdout>,
+    lines: std::sync::mpsc::Receiver<String>,
     n: u64,
 }
+
+/// The longest one PowerShell line may take (Office starting cold, a save).
+pub const PS_TIMEOUT: Duration = Duration::from_secs(90);
 
 impl Ps {
     pub fn start() -> Ps {
@@ -348,15 +351,25 @@ impl Ps {
             .expect("powershell");
         let stdin = child.stdin.take().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for l in out.lines() {
+                let Ok(l) = l else { break };
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
         Ps {
             child,
             stdin,
-            out,
+            lines,
             n: 0,
         }
     }
 
-    /// Runs one line; `Err` with the error text if it threw. Waits at most `limit`.
+    /// Runs one line; `Err` with the error text if it threw, or if it took longer than
+    /// [`PS_TIMEOUT`] (a dialog the test can't answer, say).
     pub fn run(&mut self, line: &str) -> Result<String, String> {
         self.n += 1;
         let marker = format!("__done_{}__", self.n);
@@ -367,12 +380,17 @@ impl Ps {
             .write_all(cmd.as_bytes())
             .map_err(|e| e.to_string())?;
         self.stdin.flush().map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + PS_TIMEOUT;
         let mut text = String::new();
         loop {
-            let mut l = String::new();
-            if self.out.read_line(&mut l).map_err(|e| e.to_string())? == 0 {
-                return Err(format!("PowerShell ended: {text}"));
-            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            let l = match self.lines.recv_timeout(left) {
+                Ok(l) => l,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!("timed out after {PS_TIMEOUT:?}: {line}"))
+                }
+                Err(_) => return Err(format!("PowerShell ended: {text}")),
+            };
             let t = l.trim_end();
             if let Some(rest) = t.strip_prefix(&marker) {
                 return if rest == "ok" {
@@ -399,6 +417,18 @@ impl Drop for Ps {
         }
         let _ = self.child.kill();
     }
+}
+
+/// The pids of the processes running `exe` (by image name).
+pub fn pids_of(exe: &str) -> Vec<u32> {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("IMAGENAME eq {exe}"), "/FO", "CSV", "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split('"').nth(3)?.parse().ok())
+        .collect()
 }
 
 /// The test app, copied under the executable name it stands in for, with a window whose caption
@@ -526,17 +556,46 @@ pub mod ui {
     impl Guard {
         /// `None` (the test should skip) unless the laptop has been idle long enough.
         pub fn new() -> Option<Guard> {
-            let idle = idle_secs();
-            if idle < required_idle_s() {
-                eprintln!(
-                    "SKIPPED: the laptop was used {idle:.0} s ago; UI tests need {:.0} s without input",
-                    required_idle_s()
-                );
-                return None;
+            let why = Guard::unavailable();
+            if let Some(why) = &why {
+                eprintln!("SKIPPED: {why}");
             }
-            Some(Guard {
+            why.is_none().then(|| Guard {
                 start_input: last_input_tick(),
             })
+        }
+
+        /// For a test that can do without the UI: the guard when the UI may be driven, else
+        /// `None` (said on stderr, not as a skip).
+        pub fn optional() -> Option<Guard> {
+            match Guard::unavailable() {
+                Some(why) => {
+                    eprintln!("note: no UI driving in this run: {why}");
+                    None
+                }
+                None => Some(Guard {
+                    start_input: last_input_tick(),
+                }),
+            }
+        }
+
+        /// Why the UI can't be driven now, if it can't.
+        fn unavailable() -> Option<String> {
+            let idle = idle_secs();
+            if idle < required_idle_s() {
+                return Some(format!(
+                    "the laptop was used {idle:.0} s ago; UI tests need {:.0} s without input",
+                    required_idle_s()
+                ));
+            }
+            if kudu_capture_windows::win::sys::screen_saver_running() {
+                return Some(
+                    "a screen saver has the screen: no program may bring a window forward or \
+                     type until someone wakes it"
+                        .into(),
+                );
+            }
+            None
         }
 
         /// Panics (the test fails and its guards close what it opened) if someone used the

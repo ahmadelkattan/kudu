@@ -43,13 +43,24 @@ pub const EXCLUDED_APPS: &[&str] = &[
     "roboform.exe",
     "me.proton.pass.electron",
     "proton pass.exe",
+    "protonpass.exe",
     "com.keepersecurity.passwordmanager",
     "keeperpasswordmanager.exe",
     "com.outercorner.secrets",
+    // Windows-only password managers and Windows' own credential tools
+    "pwsafe.exe",
+    "keeweb.exe",
+    "buttercup.exe",
+    "stpass.exe",
+    "passwordboss.exe",
+    "credentialuibroker.exe",
+    "credwiz.exe",
     // Authenticators and key managers
     "com.authy.authy-mac",
     "authy desktop.exe",
     "com.yubico.yubioath",
+    "yubioath-desktop.exe",
+    "authenticator.exe",
     "org.gpgtools.gpgkeychain",
     "kleopatra.exe",
 ];
@@ -224,3 +235,51 @@ pub const BROWSER_APPS: &[&str] = &[
     "com.respondus.lockdownbrowser",
     "lockdownbrowser.exe",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_password_managers_are_excluded_by_their_exe_names() {
+        // The Windows executables of the password managers people use (I3); app ids are
+        // lowercased exe names.
+        for exe in [
+            "1password.exe",
+            "bitwarden.exe",
+            "keepassxc.exe",
+            "keepass.exe",
+            "dashlane.exe",
+            "lastpass.exe",
+            "nordpass.exe",
+            "protonpass.exe",
+            "proton pass.exe",
+            "enpass.exe",
+            "roboform.exe",
+            "keeperpasswordmanager.exe",
+            "credentialuibroker.exe",
+        ] {
+            assert!(EXCLUDED_APPS.contains(&exe), "{exe} is not excluded");
+            assert_eq!(exe, exe.to_ascii_lowercase(), "ids are lowercase");
+        }
+        for list in [EXCLUDED_APPS, BROWSER_APPS] {
+            for id in list {
+                assert_eq!(*id, id.to_ascii_lowercase(), "{id} must be lowercase");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_browsers_are_on_the_list() {
+        for exe in [
+            "msedge.exe",
+            "chrome.exe",
+            "firefox.exe",
+            "brave.exe",
+            "opera.exe",
+            "vivaldi.exe",
+        ] {
+            assert!(BROWSER_APPS.contains(&exe), "{exe}");
+        }
+    }
+}

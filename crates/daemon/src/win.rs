@@ -373,6 +373,22 @@ pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 /// it (a terminal's job may kill its children when the terminal closes).
 pub fn spawn_detached(cmd: &mut std::process::Command) -> io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt;
+    use windows::Win32::Foundation::{SetHandleInformation, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
+    use windows::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    // A child inherits every inheritable handle of its parent: this process's own stdout and
+    // stderr (a pipe, when someone reads `install`'s output) would stay open in the long-lived
+    // supervisor, and whoever reads that pipe would wait for it to close forever.
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        unsafe {
+            if let Ok(h) = GetStdHandle(which) {
+                if !h.is_invalid() {
+                    let _ = SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+                }
+            }
+        }
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

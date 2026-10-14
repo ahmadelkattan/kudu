@@ -24,12 +24,10 @@
 pub mod office;
 pub mod sys;
 
-use crate::doc::{self, office_kind};
+use crate::doc::office_kind;
 use crate::power::{Change, SleepState};
 use kudu_capture::{BucketKind, Permission, Sink, Watcher, WatcherError};
-use kudu_watcher::core::{
-    AppInfo, Config, Os, WatcherCore, WatcherNames, WatcherStatus, WindowRead,
-};
+use kudu_watcher::core::{AppInfo, Config, Os, WatcherCore, WatcherStatus, WindowRead};
 use kudu_watcher::doc::WindowSnapshot;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -208,7 +206,7 @@ impl Os for WinOs {
     }
 
     fn display_sleep_prevented(&mut self) -> bool {
-        sys::display_required()
+        crate::power::watching(sys::display_required(), sys::screen_saver_running())
     }
 
     fn screen_locked(&mut self) -> Option<bool> {
@@ -473,12 +471,8 @@ pub struct WinWatcher {
 
 impl WinWatcher {
     /// `cfg` gets the Windows names and rules here.
-    pub fn new(mut cfg: Config, options: WinOptions) -> WinWatcher {
-        cfg.names = WatcherNames::WINDOWS;
-        cfg.describe_window = doc::window_obs;
-        if options.test_notifications {
-            cfg.lock_poll_ticks = 0;
-        }
+    pub fn new(cfg: Config, options: WinOptions) -> WinWatcher {
+        let cfg = crate::windows_config(cfg, options.test_notifications);
         WinWatcher {
             cfg: Some(cfg),
             options,

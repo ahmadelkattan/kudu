@@ -20,6 +20,7 @@ fn main() {
         .unwrap_or(0);
     println!("session locked: {:?}", sys::session_locked());
     println!("display required: {}", sys::display_required());
+    println!("screen saver running: {}", sys::screen_saver_running());
     println!("seconds since input: {:.1}", sys::seconds_since_input());
     println!("foreground window: {}", !sys::foreground().is_invalid());
     for _ in 0..watch {

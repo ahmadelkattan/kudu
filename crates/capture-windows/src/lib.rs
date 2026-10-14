@@ -16,3 +16,96 @@ pub mod doc;
 pub mod power;
 #[cfg(windows)]
 pub mod win;
+
+use kudu_watcher::core::{Config, WatcherNames};
+
+/// The shared watcher's configuration for Windows: the `win-*` bucket names and the Windows
+/// document rules ([`doc::window_obs`]). With `test_notifications` the lock state isn't
+/// reconciled with the session, so a lock a test posts stays until it posts the unlock.
+pub fn windows_config(mut cfg: Config, test_notifications: bool) -> Config {
+    cfg.names = WatcherNames::WINDOWS;
+    cfg.describe_window = doc::window_obs;
+    if test_notifications {
+        cfg.lock_poll_ticks = 0;
+    }
+    cfg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kudu_capture::{BucketKind, CollectSink, Observation, Signal};
+    use kudu_watcher::core::{AppInfo, Now, Os, WatcherCore, WindowRead};
+    use kudu_watcher::doc::{DocStrings, WindowSnapshot};
+    use std::sync::Arc;
+
+    /// One foreground app with one window; nothing else.
+    struct OneWindow(WindowRead);
+
+    impl Os for OneWindow {
+        fn ax_trusted(&mut self) -> bool {
+            true
+        }
+        fn read_window(&mut self, _app: &AppInfo) -> WindowRead {
+            self.0.clone()
+        }
+        fn watch(&mut self, _app: Option<&AppInfo>) {}
+        fn seconds_since_input(&mut self) -> f64 {
+            0.0
+        }
+        fn display_sleep_prevented(&mut self) -> bool {
+            false
+        }
+        fn screen_locked(&mut self) -> Option<bool> {
+            Some(false)
+        }
+        fn frontmost(&mut self) -> Option<AppInfo> {
+            Some(AppInfo {
+                app_id: "notepad.exe".into(),
+                name: "Notepad".into(),
+                pid: 7,
+            })
+        }
+    }
+
+    #[test]
+    fn the_windows_watcher_writes_win_buckets_with_the_windows_rules() {
+        let sink = CollectSink::new();
+        let cfg = windows_config(
+            Config::new("h", Arc::new(|_: &str| false), DocStrings::english()),
+            false,
+        );
+        assert_eq!(
+            cfg.lock_poll_ticks, 30,
+            "the lock state is reconciled outside tests"
+        );
+        let now = Now {
+            wall_ms: 1_000,
+            mono_ms: 1_000,
+        };
+        let mut core = WatcherCore::new(cfg, sink.clone(), now);
+        let mut os = OneWindow(WindowRead::Window(WindowSnapshot {
+            title: Some("*Untitled - Notepad".into()),
+            ..Default::default()
+        }));
+        core.start(&mut os, now);
+        let signals = sink.take();
+        let mut kinds = Vec::new();
+        for s in &signals {
+            if let Signal::Heartbeat(h) = s {
+                assert!(h.bucket.watcher.starts_with("win-"), "{}", h.bucket.watcher);
+                kinds.push(h.bucket.kind);
+                if let Observation::Window(w) = &h.obs {
+                    // Notepad's star: only the Windows rules read it.
+                    assert!(w.edited && w.untitled, "{w:?}");
+                }
+            }
+        }
+        assert!(kinds.contains(&BucketKind::App) && kinds.contains(&BucketKind::Window));
+        let test = windows_config(
+            Config::new("h", Arc::new(|_: &str| false), DocStrings::english()),
+            true,
+        );
+        assert_eq!(test.lock_poll_ticks, 0, "a posted lock stays in tests");
+    }
+}
