@@ -39,6 +39,7 @@ impl Paths {
     /// with `--db` that already existed (a home folder, say) is left as it is, and the files'
     /// own modes (0600, from umask 077) protect them there.
     pub fn ensure_dir(&self) -> io::Result<()> {
+        #[cfg(unix)]
         let existed = self.dir.is_dir();
         std::fs::create_dir_all(&self.dir)?;
         #[cfg(unix)]
@@ -49,6 +50,7 @@ impl Paths {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn is_default_dir(&self) -> bool {
         default_db()
             .ok()

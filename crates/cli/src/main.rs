@@ -19,7 +19,9 @@ use solo_core::time::{
 use solo_core::Ms;
 use solo_daemon::lock::{self, StoreLock};
 use solo_daemon::paths::{self, Paths};
-use solo_daemon::proto::{Request, Response, SettingsReport, StatusReport};
+use solo_daemon::proto::SettingsReport;
+#[cfg(unix)]
+use solo_daemon::proto::{Request, Response, StatusReport};
 use solo_fixtures::{week, PersonaId, Settings, Week, DEFAULT_SEED};
 use std::error::Error;
 use std::path::PathBuf;
@@ -320,11 +322,6 @@ fn open_direct(cli: &Cli) -> CliResult<Direct> {
 #[cfg(unix)]
 fn daemon_client(cli: &Cli) -> CliResult<Option<solo_daemon::client::Client>> {
     Ok(solo_daemon::client::Client::connect(&store_paths(cli)?)?)
-}
-
-#[cfg(not(unix))]
-fn daemon_client(_cli: &Cli) -> CliResult<Option<()>> {
-    Ok(None)
 }
 
 fn access(cli: &Cli) -> CliResult<Access> {
@@ -808,25 +805,27 @@ fn cmd_delete(
             (zone::parse_datetime(tz, &f)?, zone::parse_datetime(tz, &t)?)
         })
     };
-    let (deleted, trimmed, split) = match access(cli)? {
-        #[cfg(unix)]
-        Access::Daemon(mut c) => {
-            let (from_ms, to_ms) = range(&LocalZone)?;
-            let v = call(&mut c, Request::Delete { from_ms, to_ms })?;
-            (
-                v["deleted"].clone(),
-                v["trimmed"].clone(),
-                v["split"].clone(),
-            )
-        }
-        Access::Direct(d) => {
-            let mut rec = Recorder::new(d.store)?;
-            let (tz, _cfg) = tz_and_config(rec.store())?;
-            let (from_ms, to_ms) = range(tz.as_ref())?;
-            let r = rec.delete_range(from_ms, to_ms, now_ms())?;
-            (r.deleted.into(), r.trimmed.into(), r.split.into())
-        }
-    };
+    // Typed here: without the daemon's arm (Windows until I3) nothing else says what `into` makes.
+    let (deleted, trimmed, split): (serde_json::Value, serde_json::Value, serde_json::Value) =
+        match access(cli)? {
+            #[cfg(unix)]
+            Access::Daemon(mut c) => {
+                let (from_ms, to_ms) = range(&LocalZone)?;
+                let v = call(&mut c, Request::Delete { from_ms, to_ms })?;
+                (
+                    v["deleted"].clone(),
+                    v["trimmed"].clone(),
+                    v["split"].clone(),
+                )
+            }
+            Access::Direct(d) => {
+                let mut rec = Recorder::new(d.store)?;
+                let (tz, _cfg) = tz_and_config(rec.store())?;
+                let (from_ms, to_ms) = range(tz.as_ref())?;
+                let r = rec.delete_range(from_ms, to_ms, now_ms())?;
+                (r.deleted.into(), r.trimmed.into(), r.split.into())
+            }
+        };
     println!("deleted: {deleted}");
     println!("trimmed: {trimmed}");
     println!("split: {split}");
@@ -922,6 +921,7 @@ fn cmd_resume(cli: &Cli) -> CliResult<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
     match then {
         Some(t) => format!("{:.1} s ago", (now - t) as f64 / 1000.0),
@@ -929,6 +929,7 @@ fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
     }
 }
 
+#[cfg(unix)]
 fn print_daemon_status(st: &StatusReport) {
     let up = (st.now_ms - st.started_ms) / 1000;
     println!(
@@ -1176,24 +1177,25 @@ fn cmd_retention(cli: &Cli, days: Option<u32>, off: bool) -> CliResult<()> {
 }
 
 fn cmd_prune(cli: &Cli) -> CliResult<()> {
-    let report = match access(cli)? {
-        #[cfg(unix)]
-        Access::Daemon(mut c) => {
-            let v = call(&mut c, Request::Prune)?;
-            v.get("deleted").map(|_| {
-                (
-                    v["deleted"].clone(),
-                    v["trimmed"].clone(),
-                    v["split"].clone(),
-                )
-            })
-        }
-        Access::Direct(d) => {
-            let mut rec = Recorder::new(d.store)?;
-            rec.apply_retention(now_ms())?
-                .map(|r| (r.deleted.into(), r.trimmed.into(), r.split.into()))
-        }
-    };
+    let report: Option<(serde_json::Value, serde_json::Value, serde_json::Value)> =
+        match access(cli)? {
+            #[cfg(unix)]
+            Access::Daemon(mut c) => {
+                let v = call(&mut c, Request::Prune)?;
+                v.get("deleted").map(|_| {
+                    (
+                        v["deleted"].clone(),
+                        v["trimmed"].clone(),
+                        v["split"].clone(),
+                    )
+                })
+            }
+            Access::Direct(d) => {
+                let mut rec = Recorder::new(d.store)?;
+                rec.apply_retention(now_ms())?
+                    .map(|r| (r.deleted.into(), r.trimmed.into(), r.split.into()))
+            }
+        };
     match report {
         Some((d, t, s)) => println!("deleted: {d} trimmed: {t} split: {s}"),
         None => println!("no retention period set"),
