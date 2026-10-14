@@ -2,7 +2,8 @@
 //! observers first, a slow poll behind them), idle, lock, sleep and clock jumps, as
 //! [`kudu_capture::Signal`]s.
 //!
-//! The design is in [`core`], pure and tested on any OS: what is read when, what is never read
+//! The design is in [`core`] (the shared `kudu-watcher` crate, re-exported here with [`afk`],
+//! [`clock`] and [`doc`]), pure and tested on any OS: what is read when, what is never read
 //! (browser and excluded-app windows), and what is sent while locked or asleep. The macOS layer
 //! ([`macos`], macOS only) turns notifications, Accessibility callbacks and a 1 s timer with
 //! tolerance into calls on it, all on the main thread's run loop.
@@ -12,10 +13,7 @@
 //! web-content tree, and never sets `AXEnhancedUserInterface` or `AXManualAccessibility`, which
 //! switch Chrome and Electron apps into a heavier accessibility mode.
 
-pub mod afk;
 pub mod assertions;
-pub mod clock;
-pub mod core;
-pub mod doc;
+pub use kudu_watcher::{afk, clock, core, doc};
 #[cfg(target_os = "macos")]
 pub mod macos;

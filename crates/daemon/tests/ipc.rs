@@ -1,6 +1,6 @@
-//! The daemon through its real socket, without an OS watcher: the test sends signals and ticks
-//! the way the watcher does. Runs on any Unix (CI included).
-#![cfg(unix)]
+//! The daemon through its real socket (a named pipe on Windows), without an OS watcher: the test
+//! sends signals and ticks the way the watcher does. Runs on any Unix and on Windows (CI
+//! included).
 
 use kudu_capture::*;
 use kudu_core::key::{Key, KeyProvider};
@@ -10,7 +10,6 @@ use kudu_daemon::client::Client;
 use kudu_daemon::paths::Paths;
 use kudu_daemon::proto::{ProbeEvent, Request, StatusReport};
 use kudu_daemon::run::{DaemonOptions, Headless};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -113,18 +112,10 @@ fn stored_strings(db: &Path, keys: &SharedKey) -> Vec<String> {
 fn the_socket_and_its_directory_are_private_and_a_second_daemon_is_refused() {
     let t = tempfile::tempdir().unwrap();
     let (d, keys) = start(t.path(), 5_000);
-    let dir_mode = std::fs::metadata(&d.paths.dir)
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    let sock_mode = std::fs::metadata(&d.paths.socket)
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(dir_mode, 0o700, "data directory");
-    assert_eq!(sock_mode, 0o600, "socket");
+    #[cfg(unix)]
+    unix_modes(&d.paths);
+    #[cfg(windows)]
+    pipe_acl(&d.paths);
     // One daemon per store.
     let second = Headless::start(DaemonOptions {
         db: d.paths.db.clone(),
@@ -139,23 +130,67 @@ fn the_socket_and_its_directory_are_private_and_a_second_daemon_is_refused() {
     );
     // A request the daemon can't parse gets an error, and the connection still works.
     use std::io::{BufRead, Write};
+    #[cfg(unix)]
     let mut raw = std::os::unix::net::UnixStream::connect(&d.paths.socket).unwrap();
+    #[cfg(windows)]
+    let mut raw = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&d.paths.socket)
+        .unwrap();
     raw.write_all(b"{\"cmd\":\"no-such-command\"}\n").unwrap();
     let mut line = String::new();
     std::io::BufReader::new(raw.try_clone().unwrap())
         .read_line(&mut line)
         .unwrap();
     assert!(line.contains("\"ok\":false"), "{line}");
+    drop(raw);
     let mut c = client(&d.paths);
     let st = status(&mut c);
     assert_eq!(st.host, HOST);
     assert!(st.store_error.is_none());
+    drop(c);
+    let paths = d.paths.clone();
     d.shutdown();
-    assert!(!d_socket_exists(&t), "the socket is removed on shutdown");
+    assert!(
+        matches!(Client::connect(&paths), Ok(None)),
+        "nothing answers after shutdown"
+    );
+    #[cfg(unix)]
+    assert!(!paths.socket.exists(), "the socket is removed on shutdown");
 }
 
-fn d_socket_exists(t: &tempfile::TempDir) -> bool {
-    t.path().join("data").join(kudu_brand::SOCKET_FILE).exists()
+/// Directory 0700, socket 0600.
+#[cfg(unix)]
+fn unix_modes(paths: &Paths) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&paths.dir), 0o700, "data directory");
+    assert_eq!(mode(&paths.socket), 0o600, "socket");
+}
+
+/// The pipe's DACL: this user and SYSTEM, nobody else, inheritance blocked; its owner is this
+/// user. Read from the pipe itself, as a client sees it.
+#[cfg(windows)]
+fn pipe_acl(paths: &Paths) {
+    let c = client(paths);
+    let sddl = c.pipe_sddl().unwrap();
+    let me = kudu_daemon::win::user_sid().unwrap();
+    let dacl = sddl.split("D:").nth(1).expect("a DACL");
+    assert!(dacl.starts_with('P'), "inheritance blocked: {sddl}");
+    let trustees: Vec<&str> = dacl
+        .split(')')
+        .filter(|a| a.contains('('))
+        .map(|a| a.rsplit(';').next().unwrap())
+        .collect();
+    assert!(trustees.contains(&me.as_str()), "{sddl}");
+    for t in &trustees {
+        assert!(*t == me || *t == "SY", "the pipe lets {t} in: {sddl}");
+    }
+    assert!(
+        sddl.starts_with(&format!("O:{me}")),
+        "owned by this user: {sddl}"
+    );
 }
 
 #[test]

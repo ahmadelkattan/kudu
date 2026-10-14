@@ -1,11 +1,15 @@
 [package]
 name = "kudu-e2e"
-description = "Planted end-to-end tests that drive real apps on a real Mac. Every test is #[ignore]; scripts/e2e-macos.sh runs them."
+description = "Planted end-to-end tests that drive real apps on a real Mac or Windows PC. Every test is #[ignore]; scripts/e2e-macos.sh and scripts/e2e-windows.ps1 run them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "test-window"
+path = "src/bin/test-window.rs"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 kudu-brand.workspace = true
@@ -31,4 +35,20 @@ objc2-application-services = { version = "0.3", default-features = false, featur
     "std",
     "HIServices",
     "AXUIElement",
+] }
+
+[target.'cfg(windows)'.dependencies]
+kudu-brand.workspace = true
+kudu-core.workspace = true
+kudu-daemon.workspace = true
+kudu-testkit.workspace = true
+kudu-capture-windows.workspace = true
+serde_json.workspace = true
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }

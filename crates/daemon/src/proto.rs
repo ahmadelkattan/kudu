@@ -54,6 +54,9 @@ pub enum Request {
     Settings,
     /// Delete the database and its key, then start an empty store with a new key.
     Wipe,
+    /// Flush and stop the daemon (Windows: how `uninstall` stops it; there is no SIGTERM). The
+    /// local server answers it itself; the recorder never sees it.
+    Shutdown,
 }
 
 impl Request {

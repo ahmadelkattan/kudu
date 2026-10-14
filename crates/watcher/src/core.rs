@@ -1,7 +1,7 @@
 //! The watcher's state machine: OS events in, [`Signal`]s out. Every question to the OS goes
 //! through the [`Os`] trait, so the whole design (what is read when, what is never read, what is
-//! sent while locked) is unit-tested with a fake OS on any platform. The macOS layer
-//! (`crate::macos`) only turns notifications into calls on [`WatcherCore`].
+//! sent while locked) is unit-tested with a fake OS on any platform. The OS layers (the macOS
+//! and Windows watchers) only turn notifications into calls on [`WatcherCore`].
 
 use crate::afk::AfkTracker;
 use crate::clock::ClockWatch;
@@ -17,16 +17,46 @@ use std::sync::Arc;
 /// (and always on the look that would turn the user idle).
 pub const ASSERTION_POLL_TICKS: u64 = 5;
 
-/// Bucket watcher names (`BucketRef::watcher`).
+/// Bucket watcher names (`BucketRef::watcher`) on macOS.
 pub const WATCHER_APP: &str = "mac-app";
 pub const WATCHER_WINDOW: &str = "mac-window";
 pub const WATCHER_AFK: &str = "mac-afk";
 pub const WATCHER_SYSTEM: &str = "mac-system";
 
+/// The bucket watcher names one OS's watcher writes. They carry no product name, so a rename
+/// never touches stored data (docs/BRAND.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatcherNames {
+    pub app: &'static str,
+    pub window: &'static str,
+    pub afk: &'static str,
+    pub system: &'static str,
+}
+
+impl WatcherNames {
+    pub const MAC: WatcherNames = WatcherNames {
+        app: WATCHER_APP,
+        window: WATCHER_WINDOW,
+        afk: WATCHER_AFK,
+        system: WATCHER_SYSTEM,
+    };
+    pub const WINDOWS: WatcherNames = WatcherNames {
+        app: "win-app",
+        window: "win-window",
+        afk: "win-afk",
+        system: "win-system",
+    };
+}
+
+/// Turns one focused window's shallow attributes into the observation sent: each OS has its
+/// own rules for the document path and the edited and untitled flags.
+pub type DescribeWindow = fn(&str, &WindowSnapshot, &DocStrings) -> WindowObs;
+
 /// The frontmost application.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AppInfo {
-    /// The bundle id, or the executable's name for an app without one.
+    /// The bundle id on macOS, the executable's lowercased name on Windows (or the executable's
+    /// name for a Mac app without a bundle id).
     pub app_id: String,
     pub name: String,
     pub pid: i32,
@@ -44,13 +74,15 @@ pub enum WindowRead {
     Failed,
 }
 
-/// What the watcher asks the OS. The macOS implementation lives in `crate::macos`.
+/// What the watcher asks the OS. The implementations live in the OS crates.
 pub trait Os {
-    /// Whether this process may read other apps' windows. Never prompts.
+    /// Whether this process may read other apps' windows (macOS: the Accessibility grant;
+    /// Windows needs none). Never prompts.
     fn ax_trusted(&mut self) -> bool;
     /// Shallow attributes of the app's focused window.
     fn read_window(&mut self, app: &AppInfo) -> WindowRead;
-    /// Observe this app's focus and title changes (or stop observing, with `None`).
+    /// Observe this app's focus and title changes (or stop observing, with `None`). Never
+    /// called with a browser or an excluded app.
     fn watch(&mut self, app: Option<&AppInfo>);
     /// Seconds since the last keyboard, mouse or trackpad input, in this login session.
     fn seconds_since_input(&mut self) -> f64;
@@ -89,6 +121,11 @@ pub struct Config {
     pub clock_jump_ms: Ms,
     pub skip_window: SkipWindow,
     pub strings: DocStrings,
+    /// The buckets' watcher names. Default: macOS's.
+    pub names: WatcherNames,
+    /// The OS's rules for a window's document, edited and untitled flags. Default: macOS's
+    /// ([`doc::window_obs`]).
+    pub describe_window: DescribeWindow,
     /// Called at the end of every tick, locked or not, with the wall time: the daemon's
     /// recorder runs its own once-a-second work on it, so the process has one timer.
     pub on_tick: Option<Arc<dyn Fn(Ms) + Send + Sync>>,
@@ -97,6 +134,8 @@ pub struct Config {
 impl Config {
     pub fn new(host: impl Into<String>, skip_window: SkipWindow, strings: DocStrings) -> Config {
         Config {
+            names: WatcherNames::MAC,
+            describe_window: doc::window_obs,
             host: host.into(),
             idle_timeout_ms: 300_000,
             bridge_step_ms: 4_000,
@@ -154,15 +193,16 @@ pub struct WatcherCore {
 impl WatcherCore {
     pub fn new(cfg: Config, sink: Arc<dyn Sink>, now: Now) -> WatcherCore {
         let host = cfg.host.clone();
+        let n = cfg.names;
         WatcherCore {
             afk: AfkTracker::new(cfg.idle_timeout_ms, cfg.bridge_step_ms, now.wall_ms),
             clock: ClockWatch::new(cfg.clock_jump_ms),
             cfg,
             sink,
-            app_bucket: BucketRef::new(BucketKind::App, WATCHER_APP, host.clone()),
-            window_bucket: BucketRef::new(BucketKind::Window, WATCHER_WINDOW, host.clone()),
-            afk_bucket: BucketRef::new(BucketKind::Afk, WATCHER_AFK, host.clone()),
-            system_bucket: BucketRef::new(BucketKind::System, WATCHER_SYSTEM, host),
+            app_bucket: BucketRef::new(BucketKind::App, n.app, host.clone()),
+            window_bucket: BucketRef::new(BucketKind::Window, n.window, host.clone()),
+            afk_bucket: BucketRef::new(BucketKind::Afk, n.afk, host.clone()),
+            system_bucket: BucketRef::new(BucketKind::System, n.system, host),
             app: None,
             window: None,
             window_dirty: false,
@@ -386,7 +426,9 @@ impl WatcherCore {
         } else {
             self.status.window_reads += 1;
             match os.read_window(&app) {
-                WindowRead::Window(snap) => doc::window_obs(&app.app_id, &snap, &self.cfg.strings),
+                WindowRead::Window(snap) => {
+                    (self.cfg.describe_window)(&app.app_id, &snap, &self.cfg.strings)
+                }
                 WindowRead::NoWindow => doc::blank_window(&app.app_id),
                 WindowRead::NotAllowed => {
                     self.status.accessibility = false;
@@ -524,7 +566,7 @@ pub(crate) mod tests {
             title: Some(title.into()),
             document: doc.map(Into::into),
             close_button_edited: Some(edited),
-            window_edited: None,
+            ..Default::default()
         })
     }
 

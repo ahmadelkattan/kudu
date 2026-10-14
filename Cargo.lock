@@ -454,6 +454,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "windows",
 ]
 
 [[package]]
@@ -474,6 +475,7 @@ dependencies = [
  "kudu-capture",
  "kudu-core",
  "kudu-testkit",
+ "kudu-watcher",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -482,9 +484,20 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-io-kit",
- "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "kudu-capture-windows"
+version = "0.1.0"
+dependencies = [
+ "kudu-brand",
+ "kudu-capture",
+ "kudu-core",
+ "kudu-watcher",
+ "serde",
+ "windows",
 ]
 
 [[package]]
@@ -529,13 +542,16 @@ dependencies = [
  "kudu-brand",
  "kudu-capture",
  "kudu-capture-macos",
+ "kudu-capture-windows",
  "kudu-core",
  "kudu-testkit",
+ "kudu-watcher",
  "libc",
  "objc2-core-foundation",
  "serde",
  "serde_json",
  "tempfile",
+ "windows",
 ]
 
 [[package]]
@@ -543,6 +559,7 @@ name = "kudu-e2e"
 version = "0.1.0"
 dependencies = [
  "kudu-brand",
+ "kudu-capture-windows",
  "kudu-core",
  "kudu-daemon",
  "kudu-testkit",
@@ -551,6 +568,7 @@ dependencies = [
  "objc2-application-services",
  "objc2-foundation",
  "serde_json",
+ "windows",
 ]
 
 [[package]]
@@ -569,6 +587,14 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "kudu-core",
+]
+
+[[package]]
+name = "kudu-watcher"
+version = "0.1.0"
+dependencies = [
+ "kudu-capture",
+ "serde",
 ]
 
 [[package]]
