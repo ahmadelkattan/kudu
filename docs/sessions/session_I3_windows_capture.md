@@ -275,6 +275,15 @@ now requires the lock's own refusal, and the pipe's guard has its own test and m
     CI won't run for this branch, I ran fmt, clippy (`-D warnings`), the tests, `cargo deny check`
     and the mutation check here (cargo-deny installed per-user with `cargo install`; clippy and
     rustfmt added with `rustup component add`).
+
+    **The workflow change is not on the branch: it is
+    `docs/sessions/session_I3_ci_workflow.patch`.** The laptop's token has no `workflow` scope,
+    so GitHub refused the push of any commit touching `.github/workflows/ci.yml`. Rewriting the
+    branch's history was not allowed here, so I pushed the same four commits replayed from `main`
+    without that file (same messages), and kept the change as a patch. To apply it on the Mac:
+    `git apply docs/sessions/session_I3_ci_workflow.patch`, then commit and push from there. Until
+    then the README's CI paragraph describes the workflow as it will be, and CI runs as before
+    (including on `win/i3`, if it has minutes).
 22. **The mutation check knows its OS**: each mutation may name the one OS whose code it breaks,
     and elsewhere it is SKIP, not counted. Files are read and restored byte for byte, so CRLF
     checkouts survive (Python's default code page here is cp1252, which also needed `utf-8`
