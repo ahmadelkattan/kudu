@@ -81,27 +81,38 @@ How each row is known:
   caption or object model, not seen live;
 - **expected**: from the app's documented behaviour; not verified.
 
-On the reference laptop (Windows 11 Home 26H2, build 26300; Microsoft 365 apps 16.0.20430),
-14 October 2026.
+On the reference laptop (Windows 11 Home 26H2, build 26300; Microsoft 365 apps 16.0.20430):
+14 October 2026 (I3, behind a screen saver) and 15 October 2026 (I3b, the screen awake: tests
+1 to 5 live, all ten tests passing in one run).
 
 | app | app id | installed | document path | edited | untitled | how known |
 |---|---|---|---|---|---|---|
-| Word | `winword.exe` | yes | COM `FullName` when `Path` isn't empty (a local path; an `https:` OneDrive or SharePoint URL is not kept) | COM `Saved` (the caption doesn't change) | COM `Path` empty (any language); without COM, "Document1" | **live** through COM (2b); the focus path waits for test 2 |
-| Excel | `excel.exe` | yes | as Word (`ActiveWorkbook`) | COM `Saved` | COM `Path` empty; without COM, "Book1" | **live** through COM (2b) |
-| PowerPoint | `powerpnt.exe` | yes | as Word (`DocumentWindow.Presentation`) | COM `Saved` (an `MsoTriState`) | COM `Path` empty; without COM, "Presentation1" | **live** through COM (2b) |
-| Notepad (Windows 11) | `notepad.exe` | yes | none (the caption has the file name only) | a leading `*` in the caption | "Untitled" (English; the system's word is not read yet) | **unit**, and the watcher's path **live** through a stand-in (below). Notepad itself was **never started**: it restores its previous session's tabs at launch, which on this laptop are the owner's |
+| Word | `winword.exe` | yes | COM `FullName` when `Path` isn't empty (a local path; an `https:` OneDrive or SharePoint URL is not kept) | COM `Saved` (the caption doesn't change) | COM `Path` empty (any language); without COM, "Document1" | **live**: through COM (2b), and through the focus, the hooks and the store (test 2); app switches (test 1); a saved path redacted (test 5) |
+| Excel | `excel.exe` | yes | as Word (`ActiveWorkbook`) | COM `Saved` | COM `Path` empty; without COM, "Book1" | **live** through COM (2b) and the focus (test 2) |
+| PowerPoint | `powerpnt.exe` | yes | as Word (`DocumentWindow.Presentation`) | COM `Saved` (an `MsoTriState`) | COM `Path` empty; without COM, "Presentation1" | **live** through COM (2b) and the focus (test 2) |
+| Notepad (Windows 11) | `notepad.exe` | yes | none (the caption has the file name only) | a leading `*` in the caption | "Untitled" (English; the system's word is not read yet) | **unit**, and the watcher's path **live** through a stand-in (below; tests 1 and 2, typed into for real). Notepad itself was **never started**: it restores its previous session's tabs at launch, which on this laptop are the owner's (its `TabState` folder held 45 files on 15 Oct) |
 | Notepad++ | `notepad++.exe` | no | none | leading `*` | "new 1" | unit |
 | VS Code, Cursor, Windsurf, VSCodium | `code.exe`, `cursor.exe`, … | no | none (caption only; no UIA on Electron) | leading `●` (`${dirty}` in the default `window.title`) | "Untitled-1" | unit |
-| Explorer | `explorer.exe` | yes | none | never | never | caption is the folder's name; unit |
-| Edge, Chrome and the other browsers | `msedge.exe`, `chrome.exe`, … | Edge, Chrome | **never read** | — | — | unit (`core::privacy`, the watcher's skip); live test 4 needs the screen (below) |
-| password managers, the credential prompt | `keepassxc.exe`, `1password.exe`, `credentialuibroker.exe`, … | — | **never read** | — | — | unit; live test 3 needs the screen |
+| Explorer | `explorer.exe` | yes | none | never | never | **live** (test 1). The caption is `<folder> - File Explorer` on Windows 11, not the folder's name alone |
+| Edge, Chrome and the other browsers | `msedge.exe`, `chrome.exe`, … | Edge, Chrome | **never read** | — | — | **live** (test 4, Edge and Chrome, fresh profiles): the time lands under the browser as "page hidden"; the planted title and file name are in no byte of the store and not in the probe |
+| password managers, the credential prompt | `keepassxc.exe`, `1password.exe`, `credentialuibroker.exe`, … | — | **never read** | — | — | **live** (test 3, the test app as `KeePassXC.exe`): no event names it, its caption is in no byte, its time is excluded; the real apps by name, unit |
+
+### App switches, live
+
+`e2e_1_app_switches_land_within_two_seconds`, 15 October 2026: the Notepad stand-in, an Explorer
+window, Word and Edge brought forward in turn, twice. Each app event reached the probe within
+0–11 ms of the window coming forward (the bound is 2 s), over three runs.
 
 ### Office, live
 
-`e2e_2b_office_signals_without_focus`, 14 October 2026, Microsoft 365 apps 16.0.20430: each state
-read the way the daemon reads it (the caption with `GetWindowTextW`, the document through the
-real `OfficeReader` over COM, the Windows rules), with the app's window behind the screen saver
-(COM needs no focus). Run twice: 12 reads each time, no timeout, no failure.
+`e2e_2b_office_signals_without_focus`, 14 and 15 October 2026, Microsoft 365 apps 16.0.20430: each
+state read the way the daemon reads it (the caption with `GetWindowTextW`, the document through
+the real `OfficeReader` over COM, the Windows rules). On 14 October the app's window was behind a
+screen saver (COM needs no focus). Three runs: 12 reads each time, no timeout, no failure.
+
+`e2e_2_document_state`, 15 October 2026: the same states through the focus: the foreground hook
+choosing Office's window, the title hook re-reading it, the daemon's Office reads, the store.
+Every state below landed as shown, in Word, Excel and PowerPoint.
 
 | app | new | typed | saved to a temp path | typed again |
 |---|---|---|---|---|
@@ -110,23 +121,29 @@ real `OfficeReader` over COM, the Windows rules), with the app's window behind t
 | PowerPoint | no document, untitled | edited, untitled | that path, not edited | that path, edited |
 
 "Typed" is through the object model (Word's `Content.InsertAfter`, a cell's value, a new slide),
-which sets `Saved` exactly as typing does. What this doesn't cover is the focus path: the
-foreground hook choosing Office's window and the title hook re-reading it; that is test 2's.
+which sets `Saved` exactly as typing does.
+
+Paths are stored redacted like any title: a digit run of 9 or more digits (separators allowed)
+becomes `[number]`, anywhere in the path. So a folder named after a date and time or an id may
+be stored as `[number]`; the e2e tests' own scratch folders (`<pid>-<ms>`) are.
 
 ### The Notepad stand-in
 
 `crates/e2e/src/bin/test-window.rs`, copied as `notepad.exe` with `--editor Notepad`: a real
 window with an edit control whose caption follows Notepad's (`Untitled - Notepad`, `*Untitled -
 Notepad` once typed into). It proves the watcher's path for a caption-only app (the hook, the
-read, the rules, the store), not Notepad's own captions. Check those by hand on a PC whose
-Notepad has no session to restore: new, type, save, type, close, with `kudu probe --all`.
+read, the rules, the store), not Notepad's own captions. Live on 15 October (test 2): new →
+untitled; typed (real keys) → edited, untitled; saved → neither; typed again → edited. Check
+Notepad's own captions by hand on a PC whose Notepad has no session to restore: new, type,
+save, type, close, with `kudu probe --all`.
 
 ## To fill the unverified rows
 
-1. With the screen awake and nobody using the PC for 10 minutes (or set the product's
-   `E2E_IDLE_S` to 0 at your own desk), run `powershell -ExecutionPolicy Bypass -File
-   scripts\e2e-windows.ps1`. Tests 1 to 5 drive the UI: app switches, document state through
-   the focus, the excluded app, the browsers, redaction.
+1. With the screen awake and nobody using the PC for 10 minutes, run `powershell
+   -ExecutionPolicy Bypass -File scripts\e2e-windows.ps1` (`-IdleS 180` for 3 minutes, `-IdleS
+   0` at your own desk). Tests 1 to 5 drive the UI: app switches, document state through the
+   focus, the excluded app, the browsers, redaction. The tests' own keys don't count as
+   someone using the PC (`ui::ledger`), so one run drives them all.
 2. For other apps: open a saved and an unsaved document, run `kudu probe --all`, and note what
    the window events say (the document, `[edited]`, `[untitled]`), with the date and the app's
    version.

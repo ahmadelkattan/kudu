@@ -3,13 +3,18 @@
 # -Minutes with no daemon and -Minutes with one, and the page is read again: did the daemon
 # switch Edge's accessibility mode on?
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\other-apps-windows.ps1 [-Minutes 5]
+#   powershell -ExecutionPolicy Bypass -File scripts\other-apps-windows.ps1 [-Minutes 5] [-Workload [-IdleS 600]]
+#
+# With -Workload, the budget's workload test switches apps about every 6 s through both phases,
+# this Edge among them (so it comes to the front, and the daemon sees it there), typing into its
+# own editor; only if nobody has used the PC for -IdleS seconds (else it says so and switches
+# nothing).
 #
 # CPU is Edge's whole process tree (the browser and its helpers: renderers, GPU, utility),
 # found by the scratch profile folder on their command lines. The daemon runs on a scratch store
 # with a dev key. Edge's DevTools port listens on 127.0.0.1 only, for this test's own profile.
 # Everything the script started is closed and its folder removed at the end.
-param([int]$Minutes = 5, [int]$Port = 9339)
+param([int]$Minutes = 5, [int]$Port = 9339, [switch]$Workload, [int]$IdleS = 0)
 
 # Native tools write progress to stderr, which Windows PowerShell 5.1 turns into errors under
 # "Stop": exit codes are checked instead.
@@ -89,11 +94,14 @@ function A11yFlags {
         [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $r.Count))
     } while (-not $r.EndOfMessage)
     $ws.Dispose()
+    # Close the tab again, so Edge goes back to the page.
+    try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/json/close/$($t.id)" -TimeoutSec 10 | Out-Null } catch {}
     ($sb.ToString() | ConvertFrom-Json).result.result.value
 }
 
 $daemon = $null
 $edgeProc = $null
+$workloadProc = $null
 try {
     # Edge first, with no daemon at all: its accessibility flags then are the control.
     $edgeProc = Start-Process -FilePath $edge -PassThru -ArgumentList @(
@@ -101,6 +109,24 @@ try {
         "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=$Port", "--new-window", $page)
     Start-Sleep -Seconds 20
     Write-Host "edge://accessibility before any daemon: $(A11yFlags)"
+    if ($Workload) {
+        cargo build -q --locked -p kudu-e2e --tests
+        if ($LASTEXITCODE -ne 0) { throw "the test build failed" }
+        $hwnd = (EdgeTree | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } |
+            Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
+        if (-not $hwnd) { throw "Edge's window wasn't found" }
+        # Both phases, the daemon's start and the two accessibility reads.
+        Set-Item -Path ("env:" + $names.ENV_PREFIX + "BUDGET_SWITCH_S") -Value (2 * $Minutes * 60 + 60)
+        Set-Item -Path ("env:" + $names.ENV_PREFIX + "WORKLOAD_HWNDS") -Value $hwnd
+        if ($IdleS -gt 0) { Set-Item -Path ("env:" + $names.ENV_PREFIX + "E2E_IDLE_S") -Value $IdleS }
+        $workloadProc = Start-Process -FilePath cargo -PassThru -NoNewWindow -ArgumentList @(
+            "test", "-q", "--locked", "-p", "kudu-e2e", "--test", "windows", "--",
+            "--ignored", "--exact", "budget_workload", "--nocapture"
+        ) -RedirectStandardOutput (Join-Path $scratch "workload.out") -RedirectStandardError (Join-Path $scratch "workload.err")
+        $deadline = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $deadline -and -not (Select-String -Path (Join-Path $scratch "workload.err") -Pattern "workload:" -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep 1 }
+        Get-Content (Join-Path $scratch "workload.err") -ErrorAction SilentlyContinue | Select-String "workload:" | Out-Host
+    }
     Write-Host (MeasureEdge "daemon stopped")
     $daemon = Start-Process -FilePath $exe -ArgumentList $daemonArgs -PassThru -WindowStyle Hidden `
         -RedirectStandardError (Join-Path $scratch "daemon.err") -RedirectStandardOutput (Join-Path $scratch "daemon.out")
@@ -109,11 +135,17 @@ try {
     Write-Host "edge://accessibility after the daemon ran: $(A11yFlags)"
     Stop-Process -Id $daemon.Id -Force
     $daemon = $null
+    if ($workloadProc) {
+        # It closes its own windows when its time is up, and waits out the rest.
+        $workloadProc.WaitForExit(300000) | Out-Null
+        Get-Content (Join-Path $scratch "workload.err") -ErrorAction SilentlyContinue | Select-String "workload:" | Out-Host
+    }
 }
 finally {
     if ($daemon) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
     foreach ($p in EdgeTree) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 3
     Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+    Remove-Item -Force (Join-Path $env:TEMP "$($names.BIN)-e2e-input.txt") -ErrorAction SilentlyContinue
     Write-Host "cleaned up: $(-not (Test-Path $scratch))"
 }
