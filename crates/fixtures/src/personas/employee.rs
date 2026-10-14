@@ -192,7 +192,7 @@ pub(crate) fn build(seed: u64) -> Built {
         planted,
         must_appear,
         host,
-        browser_watcher: Some(("solo-ext-edge", "msedge.exe")),
+        browser_watcher: Some(("ext-edge", "msedge.exe")),
     }
 }
 

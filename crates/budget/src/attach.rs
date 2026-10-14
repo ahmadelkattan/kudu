@@ -9,7 +9,7 @@
 //! superset, so the stricter number); the second is reported beside it, never added to it. On other platforms we fall back to `sysinfo` (CPU time
 //! and RSS only); footprint and wakeups are reported as `null`.
 //!
-//!     solo-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH]
+//!     kudu-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH]
 //!                 [--json FILE] [--label TEXT]
 
 use serde::Serialize;
@@ -484,7 +484,7 @@ fn print_report(r: &Report) {
         .map(|l| format!(" ({l})"))
         .unwrap_or_default();
     println!(
-        "solo-budget: attached to pid {} for {:.0} s{} on {} {} ({}, {} logical CPUs)",
+        "kudu-budget: attached to pid {} for {:.0} s{} on {} {} ({}, {} logical CPUs)",
         r.pid, r.duration_s, label, r.os, r.arch, r.cpu, r.logical_cpus
     );
     println!(

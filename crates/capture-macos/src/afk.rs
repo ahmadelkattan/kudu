@@ -16,7 +16,7 @@
 //! Every timestamp it emits is at or after the previous one, so the core never sees a clock
 //! jump from it.
 
-use solo_capture::Ms;
+use kudu_capture::Ms;
 
 #[derive(Clone, Debug)]
 pub struct AfkTracker {

@@ -1,7 +1,7 @@
 //! Self-consistency checks on the answer key: identities that must hold regardless of what the
 //! persona scripts contain.
 
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 
 #[test]
 fn key_is_internally_consistent() {

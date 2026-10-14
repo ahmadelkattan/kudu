@@ -6,7 +6,7 @@ pub mod redact;
 pub mod url;
 
 use crate::model::EventData;
-use solo_capture::{AfkObs, Observation};
+use kudu_capture::{AfkObs, Observation};
 use std::collections::HashSet;
 
 pub use redact::redact;
@@ -200,7 +200,7 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solo_capture::{AppObs, BrowserObs, WindowObs};
+    use kudu_capture::{AppObs, BrowserObs, WindowObs};
 
     fn window(app: &str, title: &str, url: Option<&str>, private: bool) -> Observation {
         Observation::Window(WindowObs {
@@ -291,7 +291,7 @@ mod tests {
         // The extension's browser bucket is unaffected: it is how a page lands.
         let tab = Observation::Browser(BrowserObs {
             url: "https://github.com/x".into(),
-            title: "solo".into(),
+            title: "widgets".into(),
             private: false,
         });
         assert!(matches!(p.sanitize(&tab), EventData::Browser { .. }));

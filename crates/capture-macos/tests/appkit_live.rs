@@ -10,7 +10,7 @@
 //!
 //! It shows windows and takes the focus, so it is ignored by default:
 //!
-//!     cargo test -p solo-capture-macos --test appkit_live -- --ignored
+//!     cargo test -p kudu-capture-macos --test appkit_live -- --ignored
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -32,6 +32,16 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod live {
+    use kudu_capture::{BucketKind, CollectSink, Sink, Watcher};
+    use kudu_capture_macos::core::Config;
+    use kudu_capture_macos::macos::{self, strings, sys, MacEvent, MacOptions, MacWatcher};
+    use kudu_core::key::Key;
+    use kudu_core::metrics::{self, MetricsConfig};
+    use kudu_core::model::EventData;
+    use kudu_core::recorder::Recorder;
+    use kudu_core::store::Store;
+    use kudu_core::time::FixedOffset;
+    use kudu_core::Ms;
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
@@ -43,16 +53,6 @@ mod live {
         NSDate, NSDefaultRunLoopMode, NSDistributedNotificationCenter, NSPoint, NSRect, NSSize,
         NSString, NSURL,
     };
-    use solo_capture::{BucketKind, CollectSink, Sink, Watcher};
-    use solo_capture_macos::core::Config;
-    use solo_capture_macos::macos::{self, strings, sys, MacEvent, MacOptions, MacWatcher};
-    use solo_core::key::Key;
-    use solo_core::metrics::{self, MetricsConfig};
-    use solo_core::model::EventData;
-    use solo_core::recorder::Recorder;
-    use solo_core::store::Store;
-    use solo_core::time::FixedOffset;
-    use solo_core::Ms;
     use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::Arc;
 
@@ -108,7 +108,7 @@ mod live {
         rec: Recorder,
         sink: Arc<CollectSink>,
         own: String,
-        status: Arc<std::sync::Mutex<solo_capture_macos::core::WatcherStatus>>,
+        status: Arc<std::sync::Mutex<kudu_capture_macos::core::WatcherStatus>>,
         placeholders: std::cell::RefCell<Vec<Retained<NSWindow>>>,
     }
 
@@ -269,7 +269,7 @@ mod live {
             let mode = mode.clone();
             let own = own.clone();
             Arc::new(move |app: &str| {
-                solo_core::privacy::is_browser(app)
+                kudu_core::privacy::is_browser(app)
                     || (app == own && mode.load(Ordering::SeqCst) != NORMAL)
             })
         };
@@ -490,24 +490,24 @@ mod live {
         );
         assert!(m.asleep_ms > 0, "asleep: {}", m.asleep_ms);
         let decrypted_live = [
-            solo_testkit::decrypted_db(&db, &key),
-            solo_testkit::decrypted_wal(&db, &key),
+            kudu_testkit::decrypted_db(&db, &key),
+            kudu_testkit::decrypted_wal(&db, &key),
         ]
         .concat();
         store.checkpoint().unwrap();
         for (name, bytes) in [("decrypted before checkpoint", decrypted_live.clone())]
             .into_iter()
-            .chain(solo_testkit::every_byte(&db, &key))
+            .chain(kudu_testkit::every_byte(&db, &key))
         {
             for p in PLANTED {
                 assert!(
-                    !solo_testkit::contains(&bytes, p),
+                    !kudu_testkit::contains(&bytes, p),
                     "planted {p:?} found in {name}"
                 );
             }
         }
         assert!(
-            solo_testkit::contains(&decrypted_live, "report [email] [number].txt"),
+            kudu_testkit::contains(&decrypted_live, "report [email] [number].txt"),
             "the redacted name is stored, and the scan can see it"
         );
         println!(

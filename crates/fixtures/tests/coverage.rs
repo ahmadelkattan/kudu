@@ -2,8 +2,8 @@
 //! these are checked structurally from the signal stream (not the key), since that's what
 //! proves the scenario was actually generated, not just hypothesised.
 
-use solo_fixtures::capture::{AfkObs, Observation, Signal};
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::capture::{AfkObs, Observation, Signal};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 use std::collections::HashMap;
 
 struct Scan {
@@ -18,7 +18,7 @@ struct Scan {
     app_run_secs: Vec<i64>,
 }
 
-fn scan(w: &solo_fixtures::Week) -> Scan {
+fn scan(w: &kudu_fixtures::Week) -> Scan {
     let mut idle_runs_secs = Vec::new();
     let mut app_at = HashMap::new();
     let mut browser_ts = Vec::new();
@@ -237,7 +237,7 @@ fn every_persona_has_required_coverage() {
 
 #[test]
 fn multi_hat_has_reported_forward_and_unreported_backward_jumps() {
-    use solo_fixtures::capture::SystemTransition;
+    use kudu_fixtures::capture::SystemTransition;
     let w = week(PersonaId::MultiHat, DEFAULT_SEED);
     let mut forward_reported = 0;
     for s in w.signals() {
@@ -257,7 +257,7 @@ fn multi_hat_has_reported_forward_and_unreported_backward_jumps() {
 
 #[test]
 fn freelancer_has_one_reported_forward_jump() {
-    use solo_fixtures::capture::SystemTransition;
+    use kudu_fixtures::capture::SystemTransition;
     let w = week(PersonaId::Freelancer, DEFAULT_SEED);
     let mut forward_reported = 0;
     for s in w.signals() {

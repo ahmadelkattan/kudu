@@ -1,4 +1,4 @@
-//! `solo-budget`: drives realistic load into the core and measures what it costs.
+//! `kudu-budget`: drives realistic load into the core and measures what it costs.
 //!
 //! The parent process spawns itself as a child that runs only the core (a `Recorder` on an
 //! encrypted store) fed the way the daemon will feed it: one window heartbeat a second, about
@@ -6,15 +6,15 @@
 //! second. The parent samples the child from outside once a second, so the sampler's own cost
 //! is not counted. The first seconds (process start, opening the store) are reported apart.
 //!
-//!     solo-budget [--duration SECS] [--flush-every SECS] [--json FILE] [--seed N]
+//!     kudu-budget [--duration SECS] [--flush-every SECS] [--json FILE] [--seed N]
 
 mod attach;
 
+use kudu_capture::*;
+use kudu_core::key::{Key, MemoryKeyProvider};
+use kudu_core::recorder::Recorder;
+use kudu_core::store::{database_files, Store};
 use serde::Serialize;
-use solo_capture::*;
-use solo_core::key::{Key, MemoryKeyProvider};
-use solo_core::recorder::Recorder;
-use solo_core::store::{database_files, Store};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -50,10 +50,10 @@ fn main() {
         .max(1);
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "solo-budget [--duration SECS (120)] [--flush-every SECS (1)] [--json FILE] [--seed N]"
+            "kudu-budget [--duration SECS (120)] [--flush-every SECS (1)] [--json FILE] [--seed N]"
         );
         println!(
-            "solo-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH] [--json FILE] [--label TEXT]"
+            "kudu-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH] [--json FILE] [--label TEXT]"
         );
         return;
     }
@@ -249,10 +249,10 @@ fn child(dir: &Path, secs: u64, seed: u64, flush_every: u64) {
         ..Default::default()
     };
     let mut rec = Recorder::new(store).unwrap();
-    let app_bucket = BucketRef::new(BucketKind::App, "solo-mac-app", host);
-    let win_bucket = BucketRef::new(BucketKind::Window, "solo-mac-window", host);
-    let afk_bucket = BucketRef::new(BucketKind::Afk, "solo-mac-afk", host);
-    let tab_bucket = BucketRef::browser("solo-ext-chrome", host, "com.google.chrome");
+    let app_bucket = BucketRef::new(BucketKind::App, "mac-app", host);
+    let win_bucket = BucketRef::new(BucketKind::Window, "mac-window", host);
+    let afk_bucket = BucketRef::new(BucketKind::Afk, "mac-afk", host);
+    let tab_bucket = BucketRef::browser("ext-chrome", host, "com.google.chrome");
     let total_weight: u64 = APPS.iter().map(|a| a.weight).sum();
     let mut rng = Rng(seed);
     let (mut app, mut doc) = (0usize, 0usize);
@@ -395,7 +395,8 @@ struct Report {
 }
 
 fn parent(duration: u64, seed: u64, flush_every: u64) -> Report {
-    let dir = std::env::temp_dir().join(format!("solo-budget-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("{}-{}", env!("CARGO_PKG_NAME"), std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--child", "--dir", dir.to_str().unwrap()])
@@ -517,7 +518,7 @@ fn parent(duration: u64, seed: u64, flush_every: u64) -> Report {
 fn print_report(r: &Report) {
     let c = &r.child;
     println!(
-        "solo-budget: {} s of load on {} {} ({}, {} logical CPUs)",
+        "kudu-budget: {} s of load on {} {} ({}, {} logical CPUs)",
         r.duration_s, r.os, r.arch, r.cpu, r.logical_cpus
     );
     println!("  cadence   a flush every {} s", r.flush_every_s);

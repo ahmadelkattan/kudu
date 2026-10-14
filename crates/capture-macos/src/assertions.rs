@@ -103,7 +103,7 @@ mod tests {
         };
         assert!(user_is_watching(&[helper], 1, is_app));
         assert!(!user_is_watching(
-            &[a(1, "solo", "PreventUserIdleDisplaySleep")],
+            &[a(1, "backup-script", "PreventUserIdleDisplaySleep")],
             1,
             is_app
         ));

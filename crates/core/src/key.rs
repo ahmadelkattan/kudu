@@ -207,12 +207,18 @@ pub struct KeychainKeyProvider {
 }
 
 impl KeychainKeyProvider {
-    pub const SERVICE: &'static str = "solo";
+    /// This build's service: its bundle id.
+    pub const SERVICE: &'static str = kudu_brand::ACTIVE.keychain_service();
 
     /// `account` names the database, so tests and profiles never share a key.
     pub fn new(account: impl Into<String>) -> Self {
+        Self::with_service(Self::SERVICE, account)
+    }
+
+    /// An item under another service: the old dev install's, for the migration.
+    pub fn with_service(service: impl Into<String>, account: impl Into<String>) -> Self {
         KeychainKeyProvider {
-            service: Self::SERVICE.into(),
+            service: service.into(),
             account: account.into(),
         }
     }

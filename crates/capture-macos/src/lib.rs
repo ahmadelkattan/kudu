@@ -1,6 +1,6 @@
 //! macOS capture: the frontmost app, its focused window and document (through Accessibility,
 //! observers first, a slow poll behind them), idle, lock, sleep and clock jumps, as
-//! [`solo_capture::Signal`]s.
+//! [`kudu_capture::Signal`]s.
 //!
 //! The design is in [`core`], pure and tested on any OS: what is read when, what is never read
 //! (browser and excluded-app windows), and what is sent while locked or asleep. The macOS layer

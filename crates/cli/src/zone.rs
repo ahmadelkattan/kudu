@@ -1,12 +1,12 @@
 //! Local time: the OS zone used when a store has no `"utc_offset_min"` setting, and the range
 //! parsing shared by `metrics`, `timeline` and `delete`.
 
-use solo_core::store::Store;
-use solo_core::time::{local, local_midnight, Date, TimeZone, DAY_MS, MINUTE_MS};
-use solo_core::Ms;
+use kudu_core::store::Store;
+use kudu_core::time::{local, local_midnight, Date, TimeZone, DAY_MS, MINUTE_MS};
+use kudu_core::Ms;
 use std::error::Error;
 
-pub use solo_daemon::zone::LocalZone;
+pub use kudu_daemon::zone::LocalZone;
 
 /// The setting `ingest` writes with the fixture's own range, read back by `metrics` and
 /// `timeline` so they default to the ingested week without the core knowing about fixtures.

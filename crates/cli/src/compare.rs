@@ -4,9 +4,9 @@
 //! `block`), with one difference: a map field's diff is capped at [`MAX_MAP_DIFFS`] lines, since
 //! the `key` subcommand prints one line per difference.
 
-use solo_core::metrics::{FocusBlock, Metrics};
-use solo_core::Ms;
-use solo_fixtures::{AnswerKey, FocusBlockKey};
+use kudu_core::metrics::{FocusBlock, Metrics};
+use kudu_core::Ms;
+use kudu_fixtures::{AnswerKey, FocusBlockKey};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 

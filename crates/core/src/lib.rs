@@ -1,5 +1,5 @@
-//! solo's core: the event model, heartbeat merge, privacy rules, the encrypted store and the
-//! metric queries. It captures nothing itself; watchers feed it [`solo_capture::Signal`]s.
+//! The core: the event model, heartbeat merge, privacy rules, the encrypted store and the
+//! metric queries. It captures nothing itself; watchers feed it [`kudu_capture::Signal`]s.
 //!
 //! The contract is written down in `docs/EVENTS.md` and `docs/METRICS.md`.
 
@@ -15,5 +15,5 @@ pub mod store;
 pub mod time;
 
 pub use error::{Error, Result};
-pub use solo_capture as capture;
-pub use solo_capture::Ms;
+pub use kudu_capture as capture;
+pub use kudu_capture::Ms;

@@ -1,13 +1,13 @@
 //! Prints the macOS watcher's raw signals for a few seconds: a quick look at what it sees,
-//! before the core's privacy rules. Development only; `solo probe` shows what is recorded.
+//! before the core's privacy rules. Development only; `kudu probe` shows what is recorded.
 //!
-//!     cargo run -p solo-capture-macos --example watch -- [SECONDS]
+//!     cargo run -p kudu-capture-macos --example watch -- [SECONDS]
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use solo_capture::{Signal, Sink, Watcher};
-    use solo_capture_macos::core::Config;
-    use solo_capture_macos::macos::{strings, MacOptions, MacWatcher};
+    use kudu_capture::{Signal, Sink, Watcher};
+    use kudu_capture_macos::core::Config;
+    use kudu_capture_macos::macos::{strings, MacOptions, MacWatcher};
     use std::sync::Arc;
 
     struct Print;
@@ -28,7 +28,7 @@ fn main() {
     let status = w.status_handle();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs_f64(secs));
-        solo_capture_macos::macos::stop_main_run_loop();
+        kudu_capture_macos::macos::stop_main_run_loop();
     });
     objc2_core_foundation::CFRunLoop::run();
     w.stop().unwrap();

@@ -1,5 +1,5 @@
 [package]
-name = "solo-capture"
+name = "kudu-capture"
 description = "Observation types and the Watcher trait that OS capture (I2 macOS, I3 Windows) implements."
 version.workspace = true
 edition.workspace = true

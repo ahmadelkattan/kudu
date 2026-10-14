@@ -77,6 +77,6 @@ terminal, so no other app's window could be read: every row except the AppKit on
    Accessibility), and approve Automation of TextEdit and Preview once (README).
 2. Run `scripts/e2e-macos.sh`: test 2 drives TextEdit (new, typed, saved, typed, closed) and
    Preview (a PDF), test 5 a planted file name.
-3. For the other apps: open a saved and an unsaved document in each, run `solo probe --all`, and
+3. For the other apps: open a saved and an unsaved document in each, run `kudu probe --all`, and
    note what the window events say (`doc`, `[edited]`, `[untitled]`). Record each result in the
    table with the date and the app's version.

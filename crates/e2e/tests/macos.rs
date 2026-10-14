@@ -1,16 +1,16 @@
-//! Planted end-to-end tests on a real Mac: the real `solo` binary, real apps, a scratch store.
+//! Planted end-to-end tests on a real Mac: the real `kudu` binary, real apps, a scratch store.
 //! All `#[ignore]`; run them with `scripts/e2e-macos.sh` (which builds, checks permissions
 //! without prompting, and runs them one at a time). A test that needs a permission this Mac
 //! hasn't granted prints `SKIPPED: <why>` and passes.
 //!
 //! The daemon here is a child of the test, so its Accessibility and Automation rights are those
-//! of the terminal app the tests run in; the launchd test uses the Solo Dev.app bundle.
+//! of the terminal app the tests run in; the launchd test uses the Kudu Dev.app bundle.
 #![cfg(target_os = "macos")]
 
-use solo_core::model::EventData;
-use solo_daemon::proto::Request;
-use solo_e2e::{
-    contains, every_byte, mac, now_ms, skip, solo_bin, stored_events, wait_for_socket, ProbeLog,
+use kudu_core::model::EventData;
+use kudu_daemon::proto::Request;
+use kudu_e2e::{
+    contains, every_byte, kudu_bin, mac, now_ms, skip, stored_events, wait_for_socket, ProbeLog,
     Scratch, TestDaemon,
 };
 use std::process::Command;
@@ -44,7 +44,7 @@ fn sleep(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
-fn app_ms(events: &[solo_core::model::StoredEvent], app: &str) -> i64 {
+fn app_ms(events: &[kudu_core::model::StoredEvent], app: &str) -> i64 {
     let want = app.to_ascii_lowercase();
     events
         .iter()
@@ -437,7 +437,7 @@ fn e2e_6_nothing_recorded_while_locked() {
     let d = TestDaemon::start(&s);
     mac::activate(TEXTEDIT);
     sleep(3000);
-    post("app.solo.test.screenIsLocked");
+    post(kudu_brand::TEST_SCREEN_LOCKED);
     let deadline = Instant::now() + Duration::from_secs(3);
     while !d.status().locked {
         assert!(Instant::now() < deadline, "the daemon didn't see the lock");
@@ -449,7 +449,7 @@ fn e2e_6_nothing_recorded_while_locked() {
         sleep(1500);
     }
     let unlock_at = now_ms();
-    post("app.solo.test.screenIsUnlocked");
+    post(kudu_brand::TEST_SCREEN_UNLOCKED);
     let deadline = Instant::now() + Duration::from_secs(3);
     while d.status().locked {
         assert!(
@@ -492,11 +492,14 @@ fn e2e_6_nothing_recorded_while_locked() {
 #[test]
 #[ignore]
 fn e2e_7_kill_9_under_launchd() {
-    let Some(bundle) = std::env::var_os("SOLO_E2E_BUNDLE") else {
-        skip!("SOLO_E2E_BUNDLE is not set (scripts/e2e-macos.sh builds the bundle)");
+    let Some(bundle) = std::env::var_os(kudu_brand::env_var("E2E_BUNDLE")) else {
+        skip!(
+            "{} is not set (scripts/e2e-macos.sh builds the bundle)",
+            kudu_brand::env_var("E2E_BUNDLE")
+        );
     };
-    let solo = std::path::Path::new(&bundle).join("Contents/MacOS/solo");
-    let label = "app.solo.dev.e2e";
+    let bin = kudu_daemon::paths::bundle_binary(std::path::Path::new(&bundle));
+    let label = format!("{}.e2e", kudu_brand::ACTIVE.launchd_label());
     let _front = RestoreFront::new();
     let s = Scratch::new("crash");
     let common = |cmd: &mut Command| {
@@ -505,11 +508,11 @@ fn e2e_7_kill_9_under_launchd() {
             .arg("--dev-key-file")
             .arg(s.key_file());
     };
-    let mut install = Command::new(&solo);
+    let mut install = Command::new(&bin);
     common(&mut install);
     install
-        .args(["install", "--label", label, "--log"])
-        .arg(s.0.join("daemon.log"));
+        .args(["install", "--label", label.as_str(), "--log"])
+        .arg(s.0.join(kudu_brand::LOG_FILE));
     let out = install.output().unwrap();
     assert!(
         out.status.success(),
@@ -519,12 +522,12 @@ fn e2e_7_kill_9_under_launchd() {
     );
     let paths = s.paths();
     let uninstall = || {
-        let _ = Command::new(&solo)
-            .args(["uninstall", "--label", label])
+        let _ = Command::new(&bin)
+            .args(["uninstall", "--label", label.as_str()])
             .output();
     };
-    let status = || -> solo_daemon::proto::StatusReport {
-        let mut c = solo_daemon::client::Client::connect(&paths)
+    let status = || -> kudu_daemon::proto::StatusReport {
+        let mut c = kudu_daemon::client::Client::connect(&paths)
             .unwrap()
             .unwrap();
         serde_json::from_value(c.request(&Request::Status).unwrap().data.unwrap()).unwrap()
@@ -541,9 +544,9 @@ fn e2e_7_kill_9_under_launchd() {
     let deadline = Instant::now() + Duration::from_secs(30);
     let pid2 = loop {
         sleep(250);
-        if let Ok(Some(mut c)) = solo_daemon::client::Client::connect(&paths) {
+        if let Ok(Some(mut c)) = kudu_daemon::client::Client::connect(&paths) {
             if let Ok(r) = c.request(&Request::Status) {
-                let st: solo_daemon::proto::StatusReport =
+                let st: kudu_daemon::proto::StatusReport =
                     serde_json::from_value(r.data.unwrap()).unwrap();
                 if st.pid != pid1 {
                     break st.pid;
@@ -561,7 +564,7 @@ fn e2e_7_kill_9_under_launchd() {
     uninstall();
     drop(_front);
     wait_gone(&paths);
-    let store = solo_core::store::Store::open_with_key(&s.db(), &s.key()).unwrap();
+    let store = kudu_core::store::Store::open_with_key(&s.db(), &s.key()).unwrap();
     store.integrity_check().expect("integrity after kill -9");
     let events = stored_events(&s);
     let last_before = events
@@ -582,9 +585,9 @@ fn e2e_7_kill_9_under_launchd() {
     );
 }
 
-fn wait_gone(paths: &solo_daemon::paths::Paths) {
+fn wait_gone(paths: &kudu_daemon::paths::Paths) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while solo_daemon::client::Client::connect(paths)
+    while kudu_daemon::client::Client::connect(paths)
         .ok()
         .flatten()
         .is_some()
@@ -595,7 +598,7 @@ fn wait_gone(paths: &solo_daemon::paths::Paths) {
 }
 
 /// 8. IPC through the real binary: private permissions, and a pause through the socket (the
-///    `solo pause` command) records nothing. (Another user's connection is refused: that rule
+///    `kudu pause` command) records nothing. (Another user's connection is refused: that rule
 ///    is unit-tested on the peer check, since this Mac has no second user to try it with.)
 #[test]
 #[ignore]
@@ -608,7 +611,7 @@ fn e2e_8_socket_permissions_and_pause() {
     assert_eq!(mode(&d.paths.dir), 0o700, "data directory");
     assert_eq!(mode(&d.paths.socket), 0o600, "socket");
     let cli = |args: &[&str]| {
-        let out = Command::new(solo_bin())
+        let out = Command::new(kudu_bin())
             .arg("--db")
             .arg(s.db())
             .args(args)
@@ -637,8 +640,11 @@ fn e2e_8_socket_permissions_and_pause() {
     assert!(status.contains("daemon: running"), "{status}");
     drop(_front);
     d.stop();
-    for f in ["solo.db", "solo.db-wal"] {
-        let p = s.db().with_file_name(f);
+    for f in [
+        kudu_brand::DB_FILE.to_string(),
+        format!("{}-wal", kudu_brand::DB_FILE),
+    ] {
+        let p = s.db().with_file_name(&f);
         if p.exists() {
             assert_eq!(mode(&p), 0o600, "{f}");
         }

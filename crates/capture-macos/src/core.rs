@@ -6,11 +6,11 @@
 use crate::afk::AfkTracker;
 use crate::clock::ClockWatch;
 use crate::doc::{self, DocStrings, WindowSnapshot};
-use serde::Serialize;
-use solo_capture::{
+use kudu_capture::{
     AfkObs, AppObs, BucketKind, BucketRef, Heartbeat, Ms, Observation, Signal, Sink, SystemSignal,
     SystemTransition, WindowObs,
 };
+use serde::Serialize;
 use std::sync::Arc;
 
 /// While the user is past the idle timeout, power assertions are listed every this many ticks
@@ -18,10 +18,10 @@ use std::sync::Arc;
 pub const ASSERTION_POLL_TICKS: u64 = 5;
 
 /// Bucket watcher names (`BucketRef::watcher`).
-pub const WATCHER_APP: &str = "solo-mac-app";
-pub const WATCHER_WINDOW: &str = "solo-mac-window";
-pub const WATCHER_AFK: &str = "solo-mac-afk";
-pub const WATCHER_SYSTEM: &str = "solo-mac-system";
+pub const WATCHER_APP: &str = "mac-app";
+pub const WATCHER_WINDOW: &str = "mac-window";
+pub const WATCHER_AFK: &str = "mac-afk";
+pub const WATCHER_SYSTEM: &str = "mac-system";
 
 /// The frontmost application.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,7 +111,7 @@ impl Config {
     }
 }
 
-/// What the watcher reports about itself, for `solo status`. No captured data.
+/// What the watcher reports about itself, for `kudu status`. No captured data.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct WatcherStatus {
     pub accessibility: bool,
@@ -462,7 +462,7 @@ impl WatcherCore {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use solo_capture::CollectSink;
+    use kudu_capture::CollectSink;
     use std::collections::HashMap;
 
     /// A scripted OS: answers from fields, and counts what was asked.

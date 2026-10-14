@@ -247,7 +247,7 @@ pub(crate) fn build(seed: u64) -> Built {
         planted,
         must_appear,
         host,
-        browser_watcher: Some(("solo-ext-chrome", "com.google.chrome")),
+        browser_watcher: Some(("ext-chrome", "com.google.chrome")),
     }
 }
 

@@ -1,5 +1,5 @@
 [package]
-name = "solo-testkit"
+name = "kudu-testkit"
 description = "Test-only helpers: an independent SQLCipher page decryptor and raw file scans, shared by every crate's privacy tests."
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-solo-core.workspace = true
+kudu-core.workspace = true
 # Decrypts SQLCipher pages independently of SQLCipher, to look at the bytes on disk.
 aes = "0.9"

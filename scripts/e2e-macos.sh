@@ -12,6 +12,7 @@
 # Automation of TextEdit and Preview (README, "End-to-end tests").
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/brand.sh
 FILTER="${1:-}"
 
 echo "== permissions (checked without prompting)"
@@ -35,29 +36,36 @@ for b in ["com.apple.TextEdit", "com.apple.Preview"]:
     print(f"  Automation of {b}: {names.get(r, r)}")
 PY
 
+echo "== build"
+cargo build -q -p kudu-cli || exit 1
+brand_load target/debug/kudu || exit 1
+
 # These tests take the focus and switch apps: never while someone is using the Mac.
 idle=$(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}')
-if [ "${SOLO_E2E_FORCE:-}" != 1 ] && [ "${idle:-0}" -lt 60 ]; then
+if [ "$(brand_env E2E_FORCE)" != 1 ] && [ "${idle:-0}" -lt 60 ]; then
     echo "someone used the keyboard or mouse ${idle} s ago; these tests switch apps and take the"
-    echo "focus. Run them when the Mac is free (or set SOLO_E2E_FORCE=1)."
+    echo "focus. Run them when the Mac is free (or set ${BRAND_ENV_PREFIX}E2E_FORCE=1)."
     exit 2
 fi
 
-echo "== build"
-cargo build -q -p solo-cli || exit 1
-BUNDLE_DIR=$(mktemp -d /tmp/solo-e2e-bundle.XXXX)
-trap 'rm -rf "$BUNDLE_DIR"; launchctl bootout "gui/$(id -u)/app.solo.dev.e2e" 2>/dev/null; rm -f "$HOME/Library/LaunchAgents/app.solo.dev.e2e.plist"' EXIT
-SOLO_SIGN=adhoc scripts/bundle-macos.sh "$BUNDLE_DIR" </dev/null >"$BUNDLE_DIR/bundle.log" 2>&1 || { cat "$BUNDLE_DIR/bundle.log"; exit 1; }
-export SOLO_E2E_BUNDLE="$BUNDLE_DIR/Solo Dev.app"
-export SOLO_E2E_BIN="$PWD/target/debug/solo"
+BUNDLE_DIR=$(mktemp -d "/tmp/${BRAND_BIN}-e2e-bundle.XXXX")
+e2e_cleanup() {
+    rm -rf "$BUNDLE_DIR"
+    launchctl bootout "gui/$(id -u)/$BRAND_LAUNCHD_LABEL.e2e" 2>/dev/null
+    rm -f "$HOME/Library/LaunchAgents/$BRAND_LAUNCHD_LABEL.e2e.plist"
+}
+trap e2e_cleanup EXIT
+env "${BRAND_ENV_PREFIX}SIGN=adhoc" scripts/bundle-macos.sh "$BUNDLE_DIR" </dev/null >"$BUNDLE_DIR/bundle.log" 2>&1 || { cat "$BUNDLE_DIR/bundle.log"; exit 1; }
+brand_export E2E_BUNDLE "$BUNDLE_DIR/$BRAND_APP_BUNDLE"
+brand_export E2E_BIN "$PWD/target/debug/$BRAND_BIN"
 
 status=0
 if [ -z "$FILTER" ] || [[ "appkit_live" == *"$FILTER"* ]]; then
     echo "== in-process AppKit test (real windows, real AX on its own process)"
-    cargo test -q -p solo-capture-macos --test appkit_live -- --ignored || status=1
+    cargo test -q -p kudu-capture-macos --test appkit_live -- --ignored || status=1
 fi
 echo "== end-to-end tests"
-cargo test -q -p solo-e2e --test macos -- --ignored --test-threads=1 --nocapture $FILTER 2>&1 | tee "$BUNDLE_DIR/e2e.log"
+cargo test -q -p kudu-e2e --test macos -- --ignored --test-threads=1 --nocapture $FILTER 2>&1 | tee "$BUNDLE_DIR/e2e.log"
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
 echo "== skipped (permission missing):"
 grep -o 'SKIPPED: .*' "$BUNDLE_DIR/e2e.log" || echo "  none"

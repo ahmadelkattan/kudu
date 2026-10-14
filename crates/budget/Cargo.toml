@@ -1,5 +1,5 @@
 [package]
-name = "solo-budget"
+name = "kudu-budget"
 description = "Resource-budget harness: drives realistic load into the core and measures CPU, memory and disk writes."
 version.workspace = true
 edition.workspace = true
@@ -8,12 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "solo-budget"
+name = "kudu-budget"
 path = "src/main.rs"
 
 [dependencies]
-solo-core.workspace = true
-solo-capture.workspace = true
+kudu-core.workspace = true
+kudu-capture.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }

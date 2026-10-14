@@ -1,7 +1,7 @@
 //! The OS's local time zone, for metrics and for reading dates on the command line.
 
-use solo_core::time::TimeZone;
-use solo_core::Ms;
+use kudu_core::time::TimeZone;
+use kudu_core::Ms;
 
 /// The OS's local time zone, read through `chrono` (which follows the system's zone database,
 /// so a DST change inside a range is handled).

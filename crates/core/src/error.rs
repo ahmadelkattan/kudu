@@ -10,7 +10,7 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
-    /// The key does not open the file: wrong key, or not a solo database.
+    /// The key does not open the file: wrong key, or not a database this product made.
     #[error("the database at {0} could not be opened with this key")]
     WrongKey(PathBuf),
     /// SQLite is linked without SQLCipher, so `PRAGMA key` would silently do nothing.

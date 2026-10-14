@@ -4,21 +4,21 @@
 mod common;
 
 use common::*;
-use solo_capture::{Ms, Signal, SystemTransition};
-use solo_core::key::{DevFileKeyProvider, Key, KeyProvider, MemoryKeyProvider};
-use solo_core::metrics::{self, MetricsConfig};
-use solo_core::model::EventData;
-use solo_core::recorder::Recorder;
-use solo_core::store::{database_files, wipe, Store, MIGRATIONS};
-use solo_core::time::{FixedOffset, HOUR_MS, MINUTE_MS};
-use solo_core::Error;
+use kudu_capture::{Ms, Signal, SystemTransition};
+use kudu_core::key::{DevFileKeyProvider, Key, KeyProvider, MemoryKeyProvider};
+use kudu_core::metrics::{self, MetricsConfig};
+use kudu_core::model::EventData;
+use kudu_core::recorder::Recorder;
+use kudu_core::store::{database_files, wipe, Store, MIGRATIONS};
+use kudu_core::time::{FixedOffset, HOUR_MS, MINUTE_MS};
+use kudu_core::Error;
 use std::path::PathBuf;
 
 const T0: Ms = 1_791_000_000_000; // 2026-10-03, a Saturday
 
 fn temp_db() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("solo.db");
+    let path = dir.path().join(kudu_brand::DB_FILE);
     (dir, path)
 }
 
@@ -470,7 +470,7 @@ fn export_holds_every_event_and_setting() {
         .unwrap();
     assert_eq!(n as i64, total);
     assert_eq!(v["events"].as_array().unwrap().len() as i64, total);
-    assert_eq!(v["format"], "solo-export");
+    assert_eq!(v["format"], kudu_brand::EXPORT_FORMAT);
     assert_eq!(v["settings"]["excluded_domains"][0], "therapy.example");
     assert!(v["buckets"].as_array().unwrap().len() >= 2);
 }

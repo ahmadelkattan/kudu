@@ -1,4 +1,4 @@
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 
 #[test]
 fn builds_all_personas() {

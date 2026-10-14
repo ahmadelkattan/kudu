@@ -2,16 +2,16 @@
 //! must always reopen, pass both integrity checks, and hold exactly the state of the last
 //! acknowledged batch or of the batch in flight: never less, never a partial batch.
 //!
-//! The child is this test binary itself, re-run with `SOLO_CRASH_DB` set so that only
+//! The child is this test binary itself, re-run with `KUDU_CRASH_DB` set so that only
 //! `crash_child` does any work.
 
-use solo_capture::*;
-use solo_core::heartbeat::{Engine, EngineConfig};
-use solo_core::key::Key;
-use solo_core::model::{Event, EventData};
-use solo_core::privacy::Policy;
-use solo_core::recorder::Recorder;
-use solo_core::store::Store;
+use kudu_capture::*;
+use kudu_core::heartbeat::{Engine, EngineConfig};
+use kudu_core::key::Key;
+use kudu_core::model::{Event, EventData};
+use kudu_core::privacy::Policy;
+use kudu_core::recorder::Recorder;
+use kudu_core::store::Store;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -61,11 +61,14 @@ fn pair(iter: u64, i: u64) -> [Heartbeat; 2] {
 /// The child writer. Does nothing unless run by `writer_survives_being_killed_mid_batch`.
 #[test]
 fn crash_child() {
-    let Ok(db) = std::env::var("SOLO_CRASH_DB") else {
+    let Ok(db) = std::env::var(kudu_brand::env_var("CRASH_DB")) else {
         return;
     };
-    let key = Key::from_hex(&std::env::var("SOLO_CRASH_KEY").unwrap()).unwrap();
-    let iter: u64 = std::env::var("SOLO_CRASH_ITER").unwrap().parse().unwrap();
+    let key = Key::from_hex(&std::env::var(kudu_brand::env_var("CRASH_KEY")).unwrap()).unwrap();
+    let iter: u64 = std::env::var(kudu_brand::env_var("CRASH_ITER"))
+        .unwrap()
+        .parse()
+        .unwrap();
     let mut rec = Recorder::new(Store::open_with_key(db.as_ref(), &key).unwrap()).unwrap();
     let mut out = std::io::stdout().lock();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -123,7 +126,7 @@ fn next(state: &mut u64) -> u64 {
 
 #[test]
 fn writer_survives_being_killed_mid_batch() {
-    if std::env::var("SOLO_CRASH_DB").is_ok() {
+    if std::env::var(kudu_brand::env_var("CRASH_DB")).is_ok() {
         return; // we are a child
     }
     let dir = tempfile::tempdir().unwrap();
@@ -138,9 +141,9 @@ fn writer_survives_being_killed_mid_batch() {
     for iter in 0..ITERATIONS {
         let mut child = Command::new(&exe)
             .args(["--exact", "crash_child", "--nocapture", "--test-threads=1"])
-            .env("SOLO_CRASH_DB", &db)
-            .env("SOLO_CRASH_KEY", key.to_hex().as_str())
-            .env("SOLO_CRASH_ITER", iter.to_string())
+            .env(kudu_brand::env_var("CRASH_DB"), &db)
+            .env(kudu_brand::env_var("CRASH_KEY"), key.to_hex().as_str())
+            .env(kudu_brand::env_var("CRASH_ITER"), iter.to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

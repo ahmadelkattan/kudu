@@ -1,8 +1,8 @@
 //! Signal-stream sanity: timestamps, ordering, and the lock/sleep heartbeat rules from
 //! EVENTS.md.
 
-use solo_fixtures::capture::{Signal, SystemTransition};
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::capture::{Signal, SystemTransition};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 
 #[test]
 fn heartbeat_timestamps_are_sane() {

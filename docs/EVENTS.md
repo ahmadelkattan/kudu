@@ -90,8 +90,8 @@ heartbeats with what it knows, never with "now" alone:
 Every afk timestamp it sends is at or after the previous one. Unlocking counts as activity;
 after an unlock, a wake or a start nothing is stamped before that instant.
 
-Bucket watcher names on macOS: `solo-mac-app`, `solo-mac-window`, `solo-mac-afk`,
-`solo-mac-system`.
+Bucket watcher names on macOS: `mac-app`, `mac-window`, `mac-afk`, `mac-system`. They carry no
+product name, so a rename never touches stored data (docs/BRAND.md).
 
 ### System transitions
 

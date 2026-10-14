@@ -5,12 +5,12 @@
 mod common;
 
 use common::*;
-use solo_capture::*;
-use solo_core::key::Key;
-use solo_core::metrics::{self, MetricsConfig};
-use solo_core::recorder::Recorder;
-use solo_core::store::Store;
-use solo_core::time::FixedOffset;
+use kudu_capture::*;
+use kudu_core::key::Key;
+use kudu_core::metrics::{self, MetricsConfig};
+use kudu_core::recorder::Recorder;
+use kudu_core::store::Store;
+use kudu_core::time::FixedOffset;
 
 const T0: Ms = 1_791_000_000_000;
 
@@ -43,8 +43,8 @@ const CHROME: &str = "com.google.Chrome";
 const STEPS: &[Step] = &[
     step(
         CHROME,
-        "solo/core - GitHub",
-        Some("https://github.com/ahmadelkattan/solo"),
+        "acme/widgets - GitHub",
+        Some("https://github.com/acme/widgets"),
         false,
     ),
     step(
@@ -102,7 +102,7 @@ const STEPS: &[Step] = &[
         url: None,
         private: false,
     },
-    step("com.microsoft.VSCode", "main.rs - solo", None, false),
+    step("com.microsoft.VSCode", "main.rs - widgets", None, false),
 ];
 
 const PLANTED: &[&str] = &[
@@ -120,7 +120,7 @@ const MUST_APPEAR: &[&str] = &[
     "Receipt card [number]",
     "https://app.example.com/reset",
     "/Users/maya/Uni/contract ([email]).pdf",
-    "solo/core - GitHub",
+    "acme/widgets - GitHub",
 ];
 
 #[test]
@@ -171,7 +171,7 @@ fn planted_secrets_never_land_and_excluded_time_is_counted() {
     assert_eq!(m.active_ms, STEPS.len() as Ms * 60_000);
     assert!(!m.per_app_ms.contains_key("com.1password.1password"));
     // No stored event names an excluded app, in any bucket.
-    let policy = solo_core::privacy::Policy::default();
+    let policy = kudu_core::privacy::Policy::default();
     for e in store.events(HOST, T0, ts + 1).unwrap() {
         if let Some(app) = e.event.data.app_id() {
             assert!(!policy.app_excluded(app), "excluded app {app} stored");

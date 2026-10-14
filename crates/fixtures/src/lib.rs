@@ -18,7 +18,7 @@ use std::io::Write;
 
 use serde::{Deserialize, Serialize};
 
-pub use solo_capture as capture;
+pub use kudu_capture as capture;
 
 use timeline::{build_timeline, Buckets, Signals, Timeline};
 
@@ -153,24 +153,16 @@ pub fn week(persona: PersonaId, seed: u64) -> Week {
     debug_assert_eq!(built.script.total_secs() * 1000, timeline.total_real_ms);
 
     let buckets = Buckets {
-        app: capture::BucketRef::new(
-            capture::BucketKind::App,
-            "solo-fixture-app",
-            built.host.clone(),
-        ),
+        app: capture::BucketRef::new(capture::BucketKind::App, "fixture-app", built.host.clone()),
         window: capture::BucketRef::new(
             capture::BucketKind::Window,
-            "solo-fixture-window",
+            "fixture-window",
             built.host.clone(),
         ),
-        afk: capture::BucketRef::new(
-            capture::BucketKind::Afk,
-            "solo-fixture-afk",
-            built.host.clone(),
-        ),
+        afk: capture::BucketRef::new(capture::BucketKind::Afk, "fixture-afk", built.host.clone()),
         system: capture::BucketRef::new(
             capture::BucketKind::System,
-            "solo-fixture-system",
+            "fixture-system",
             built.host.clone(),
         ),
         browser: built.browser_watcher.map(|(watcher, app_id)| {

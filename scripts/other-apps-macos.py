@@ -2,7 +2,7 @@
 """Does the daemon make other apps heavier? Compares each app's CPU over N minutes while it is
 frontmost, with the daemon running and with it stopped (booted out of launchd), in turn.
 
-    python3 scripts/other-apps-macos.py [--minutes 5] [--label app.solo.dev]
+    python3 scripts/other-apps-macos.py [--minutes 5] [--label LABEL] (default: this build's label)
 
 Apps: an Electron app (VS Code, Slack, else Claude), and a separate Chrome instance on a local
 page (closed afterwards). Each app's CPU is the sum over its whole process tree (helpers and
@@ -15,14 +15,20 @@ Switching pauses while someone is using the Mac. Prints a table and writes JSON 
 """
 import json, os, re, subprocess, sys, tempfile, time
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN_PATH = os.path.join(ROOT, "target/release/kudu")
+if not os.path.exists(BIN_PATH):
+    subprocess.run(["cargo", "build", "--release", "-q", "-p", "kudu-cli"], cwd=ROOT, check=True)
+B = json.loads(subprocess.run([BIN_PATH, "brand", "--json"], capture_output=True, text=True, check=True).stdout)
+
 MIN = 5.0
-LABEL = "app.solo.dev"
+LABEL = B["LAUNCHD_LABEL"]
 args = sys.argv[1:]
 if "--minutes" in args:
     MIN = float(args[args.index("--minutes") + 1])
 if "--label" in args:
     LABEL = args[args.index("--label") + 1]
-OUT = os.environ.get("SOLO_BUDGET_OUT", "target")
+OUT = os.environ.get(B["ENV_PREFIX"] + "BUDGET_OUT", "target")
 UID = os.getuid()
 PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{LABEL}.plist")
 
@@ -93,11 +99,11 @@ def main():
             if out:
                 apps.append((name, int(out[0]), f"{os.path.basename(path)}/Contents"))
                 break
-    scratch = tempfile.mkdtemp(prefix="solo-other-apps.")
+    scratch = tempfile.mkdtemp(prefix=f"{B['BIN']}-other-apps.")
     chrome_pid = None
     if os.path.isdir("/Applications/Google Chrome.app"):
         with open(f"{scratch}/page.html", "w") as f:
-            f.write("<!doctype html><title>solo other-apps page</title><h1>left open</h1>")
+            f.write("<!doctype html><title>other-apps page</title><h1>left open</h1>")
         sh("open", "-g", "-n", "-a", "Google Chrome", "--args", f"--user-data-dir={scratch}/profile",
            "--no-first-run", "--no-default-browser-check", "--disable-sync", f"file://{scratch}/page.html")
         time.sleep(8)

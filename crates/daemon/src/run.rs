@@ -1,13 +1,13 @@
-//! `solo daemon`: wires the recorder thread, the socket and (on macOS) the watcher on the main
+//! The `daemon` command: wires the recorder thread, the socket and (on macOS) the watcher on the main
 //! thread's run loop. SIGTERM and SIGINT flush and exit; `kill -9` loses at most the last 5 s.
 
 use crate::lock::{self, StoreLock};
 use crate::paths::Paths;
 use crate::server::{self, Server};
 use crate::service::{self, ChannelSink, Msg, Service, ServiceConfig};
-use solo_core::key::KeyProvider;
-use solo_core::privacy::Policy;
-use solo_core::Ms;
+use kudu_core::key::KeyProvider;
+use kudu_core::privacy::Policy;
+use kudu_core::Ms;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, RwLock};
@@ -25,7 +25,12 @@ pub struct DaemonOptions {
 }
 
 fn log(msg: impl AsRef<str>) {
-    eprintln!("solo daemon [{}]: {}", std::process::id(), msg.as_ref());
+    eprintln!(
+        "{} daemon [{}]: {}",
+        kudu_brand::BIN,
+        std::process::id(),
+        msg.as_ref()
+    );
 }
 
 /// Signals that stop the daemon cleanly. They are blocked in every thread and taken by one
@@ -53,7 +58,7 @@ mod signals {
 }
 
 /// Never lets the Keychain show a dialog from the daemon: a key it may not read is an error
-/// (`solo status` explains it), not a prompt waiting for someone who isn't there.
+/// (`status` explains it), not a prompt waiting for someone who isn't there.
 #[cfg(target_os = "macos")]
 fn keychain_without_ui() {
     #[link(name = "Security", kind = "framework")]
@@ -81,7 +86,7 @@ fn prepare(opts: &DaemonOptions) -> Result<(Paths, StoreLock), String> {
         .map_err(|e| format!("cannot open {}: {e}", paths.lock.display()))?
         .ok_or_else(|| {
             format!(
-                "another solo daemon is already running for {}",
+                "another daemon is already running for {}",
                 paths.db.display()
             )
         })?;
@@ -97,7 +102,7 @@ fn quit(tx: &Sender<Msg>, service: JoinHandle<()>) {
 }
 
 #[cfg(target_os = "macos")]
-struct MacInfo(Arc<Mutex<solo_capture_macos::core::WatcherStatus>>);
+struct MacInfo(Arc<Mutex<kudu_capture_macos::core::WatcherStatus>>);
 
 #[cfg(target_os = "macos")]
 impl service::WatcherInfo for MacInfo {
@@ -108,7 +113,7 @@ impl service::WatcherInfo for MacInfo {
         self.0.lock().ok().map(|s| s.idle)
     }
     fn help(&self) -> Option<String> {
-        (self.accessibility() == Some(false)).then(|| ACCESSIBILITY_HELP_MONTEREY.to_string())
+        (self.accessibility() == Some(false)).then(accessibility_help_monterey)
     }
     fn status(&self) -> serde_json::Value {
         self.0
@@ -120,11 +125,16 @@ impl service::WatcherInfo for MacInfo {
 }
 
 /// macOS 12's wording. Newer systems call it System Settings → Privacy & Security (I5b).
-pub const ACCESSIBILITY_HELP_MONTEREY: &str = "Accessibility is not granted, so window titles \
-and documents are not recorded (apps, idle, lock and sleep still are). To grant it: System \
-Preferences → Security & Privacy → Privacy → Accessibility, click the lock to make changes, then \
-tick \"Solo Dev\" (or click + and add ~/Applications/Solo Dev.app). The daemon notices within \
-30 seconds; no restart is needed.";
+pub fn accessibility_help_monterey() -> String {
+    format!(
+        "Accessibility is not granted, so window titles and documents are not recorded (apps, \
+         idle, lock and sleep still are). To grant it: System Preferences → Security & Privacy → \
+         Privacy → Accessibility, click the lock to make changes, then tick \"{}\" (or click + \
+         and add ~/Applications/{}). The daemon notices within 30 seconds; no restart is needed.",
+        kudu_brand::ACTIVE.display_name,
+        kudu_brand::ACTIVE.app_bundle
+    )
+}
 
 /// Runs the daemon until SIGTERM or SIGINT.
 pub fn run(opts: DaemonOptions) -> Result<(), String> {
@@ -156,14 +166,14 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        use solo_capture::Watcher;
-        use solo_capture_macos::core::Config;
-        use solo_capture_macos::macos::{self, strings, MacOptions, MacWatcher};
+        use kudu_capture::Watcher;
+        use kudu_capture_macos::core::Config;
+        use kudu_capture_macos::macos::{self, strings, MacOptions, MacWatcher};
         let mut service = service;
         let skip = {
             let policy = policy.clone();
             Arc::new(move |app: &str| {
-                solo_core::privacy::is_browser(app)
+                kudu_core::privacy::is_browser(app)
                     // Fail closed: if the policy can't be read, don't read the window.
                     || policy.read().map(|p| p.app_excluded(app)).unwrap_or(true)
             })
@@ -185,7 +195,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         service.set_watcher(Box::new(MacInfo(watcher.status_handle())));
         let handle = service.spawn(rx);
         std::thread::Builder::new()
-            .name("solo-signals".into())
+            .name("signals".into())
             .spawn(move || {
                 let sig = signals::wait(&sigset);
                 log(format!("signal {sig}: flushing and stopping"));
@@ -204,7 +214,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
             },
             paths.db.display(),
             paths.socket.display(),
-            if watcher.permission() == solo_capture::Permission::Granted {
+            if watcher.permission() == kudu_capture::Permission::Granted {
                 "granted"
             } else {
                 "not granted (app, idle, lock and sleep only)"

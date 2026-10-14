@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use solo_capture_macos::macos::sys;
+    use kudu_capture_macos::macos::sys;
     for a in sys::assertions() {
         println!("{:>6} {:<28} {}", a.pid, a.process, a.kind);
     }

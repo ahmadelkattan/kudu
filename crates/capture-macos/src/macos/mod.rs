@@ -11,6 +11,7 @@ pub mod sys;
 
 use crate::core::{AppInfo, Config, Os, WatcherCore, WatcherStatus, WindowRead};
 use block2::RcBlock;
+use kudu_capture::{BucketKind, Permission, Sink, Watcher, WatcherError};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, Message};
@@ -27,7 +28,6 @@ use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
     NSString,
 };
-use solo_capture::{BucketKind, Permission, Sink, Watcher, WatcherError};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ptr::NonNull;
@@ -39,8 +39,8 @@ pub const SCREEN_LOCKED: &str = "com.apple.screenIsLocked";
 pub const SCREEN_UNLOCKED: &str = "com.apple.screenIsUnlocked";
 /// Test-only names, observed when [`MacOptions::test_notifications`] is set, so end-to-end
 /// tests can simulate a lock without other apps reacting to a fake system one.
-pub const TEST_SCREEN_LOCKED: &str = "app.solo.test.screenIsLocked";
-pub const TEST_SCREEN_UNLOCKED: &str = "app.solo.test.screenIsUnlocked";
+pub const TEST_SCREEN_LOCKED: &str = kudu_brand::TEST_SCREEN_LOCKED;
+pub const TEST_SCREEN_UNLOCKED: &str = kudu_brand::TEST_SCREEN_UNLOCKED;
 
 /// Something that happened, queued for the watcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,8 +56,8 @@ pub enum MacEvent {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MacOptions {
-    /// Also observe the `app.solo.test.*` lock names, and don't reconcile the lock state with
-    /// the session (which would undo a simulated lock).
+    /// Also observe the test-only lock names (`kudu_brand::TEST_NOTIFICATION_PREFIX`), and don't
+    /// reconcile the lock state with the session (which would undo a simulated lock).
     pub test_notifications: bool,
     /// Read only this process's own windows (which needs no Accessibility grant), as if
     /// trusted. For the in-process AppKit tests.
@@ -215,7 +215,7 @@ impl MacWatcher {
 
 impl Watcher for MacWatcher {
     fn name(&self) -> &str {
-        "solo-mac"
+        "mac"
     }
 
     fn kinds(&self) -> &[BucketKind] {

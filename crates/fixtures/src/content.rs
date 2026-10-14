@@ -3,7 +3,7 @@
 //! Per the brief: the answer key never computes normalisation, redaction or exclusion. Every
 //! piece of content a persona script uses carries both the raw value a watcher would report and
 //! the value EVENTS.md says the core must store for it, written out by hand. The generator emits
-//! the raw value in [`solo_capture::Signal`]s; [`crate::key`] uses the expected value directly.
+//! the raw value in [`kudu_capture::Signal`]s; [`crate::key`] uses the expected value directly.
 
 /// A stable app identity: the raw id a watcher would report, and the id EVENTS.md says the core
 /// stores for it (ASCII-lowercased, trimmed).

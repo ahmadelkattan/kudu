@@ -4,7 +4,7 @@
 //! `mach_continuous_time`), so a night asleep is not mistaken for a jump. A jump is a change in
 //! the offset between the two clocks; a late tick changes neither.
 
-use solo_capture::Ms;
+use kudu_capture::Ms;
 
 #[derive(Clone, Debug)]
 pub struct ClockWatch {

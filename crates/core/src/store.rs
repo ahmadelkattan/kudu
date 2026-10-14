@@ -6,9 +6,9 @@ use crate::model::{
     Bucket, DataKind, Event, EventData, StoredEvent, FLAG_EDITED, FLAG_IDLE, FLAG_UNTITLED,
 };
 use crate::{Error, Ms, Result};
+use kudu_capture::{BucketKind, BucketRef};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
-use solo_capture::{BucketKind, BucketRef};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -387,6 +387,30 @@ impl Store {
         Ok(())
     }
 
+    /// How many events the store holds, every host and bucket.
+    pub fn event_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT count(*) FROM events", [], |r| r.get(0))?)
+    }
+
+    /// Drops `prefix` from every watcher name that starts with it, in one transaction, and
+    /// returns how many buckets were renamed. For a store written under an earlier name.
+    pub fn strip_watcher_prefix(&mut self, prefix: &str) -> Result<usize> {
+        if prefix.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE buckets SET watcher = substr(watcher, length(?1) + 1)
+             WHERE substr(watcher, 1, length(?1)) = ?1 AND length(watcher) > length(?1)",
+            params![prefix],
+        )?;
+        tx.commit()?;
+        self.buckets.clear();
+        Ok(n)
+    }
+
     /// Every bucket, or those of one host.
     pub fn buckets(&self, host: Option<&str>) -> Result<Vec<Bucket>> {
         let mut stmt = self.conn.prepare(
@@ -578,7 +602,8 @@ impl Store {
         let mut count = 0u64;
         write!(
             out,
-            "{{\"format\":\"solo-export\",\"format_version\":1,\"schema_version\":{},\"exported_at_ms\":{},",
+            "{{\"format\":{},\"format_version\":1,\"schema_version\":{},\"exported_at_ms\":{},",
+            serde_json::to_string(kudu_brand::EXPORT_FORMAT)?,
             self.schema_version()?,
             now_ms()
         )?;

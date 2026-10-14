@@ -47,10 +47,10 @@ jobs:
       - name: Real key store (macOS Keychain / Windows Credential Manager)
         if: runner.os != 'Linux'
         continue-on-error: true
-        run: cargo test -p solo-core --test keychain --locked -- --ignored
+        run: cargo test -p kudu-core --test keychain --locked -- --ignored
       - name: Build the budget harness (release)
         # Built in its own step so a build failure fails the job; only the numbers are tolerated.
-        run: cargo build --release --locked -p solo-budget
+        run: cargo build --release --locked -p kudu-budget
       - name: Budget harness (2 minutes)
         # Shared CI runners are noisy VMs: the numbers are recorded per OS, but the binding
         # budget is measured on real laptops, so this step reports without failing the job.
@@ -58,14 +58,14 @@ jobs:
         shell: bash
         run: |
           status=0
-          target/release/solo-budget --duration 120 --json budget.json | tee budget.txt || status=$?
+          target/release/kudu-budget --duration 120 --json budget.json | tee budget.txt || status=$?
           { echo '### Budget: ${{ matrix.name }}'; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Binaries run on macOS 12
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          minos=$(otool -l target/release/solo-budget | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
+          minos=$(otool -l target/release/kudu-budget | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
           echo "minimum macOS: $minos"
           test "$minos" = "12.0"
       - uses: actions/upload-artifact@v4

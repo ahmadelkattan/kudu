@@ -2,14 +2,14 @@
 //! the way the watcher does. Runs on any Unix (CI included).
 #![cfg(unix)]
 
-use solo_capture::*;
-use solo_core::key::{Key, KeyProvider};
-use solo_core::model::EventData;
-use solo_core::store::Store;
-use solo_daemon::client::Client;
-use solo_daemon::paths::Paths;
-use solo_daemon::proto::{ProbeEvent, Request, StatusReport};
-use solo_daemon::run::{DaemonOptions, Headless};
+use kudu_capture::*;
+use kudu_core::key::{Key, KeyProvider};
+use kudu_core::model::EventData;
+use kudu_core::store::Store;
+use kudu_daemon::client::Client;
+use kudu_daemon::paths::Paths;
+use kudu_daemon::proto::{ProbeEvent, Request, StatusReport};
+use kudu_daemon::run::{DaemonOptions, Headless};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -21,14 +21,14 @@ const HOST: &str = "test-host";
 struct SharedKey(Arc<Mutex<Option<Key>>>);
 
 impl KeyProvider for SharedKey {
-    fn load(&self) -> solo_core::Result<Option<Key>> {
+    fn load(&self) -> kudu_core::Result<Option<Key>> {
         Ok(self.0.lock().unwrap().clone())
     }
-    fn store(&self, key: &Key) -> solo_core::Result<()> {
+    fn store(&self, key: &Key) -> kudu_core::Result<()> {
         *self.0.lock().unwrap() = Some(key.clone());
         Ok(())
     }
-    fn delete(&self) -> solo_core::Result<()> {
+    fn delete(&self) -> kudu_core::Result<()> {
         *self.0.lock().unwrap() = None;
         Ok(())
     }
@@ -40,7 +40,7 @@ impl KeyProvider for SharedKey {
 fn start(dir: &Path, flush_every_ms: i64) -> (Headless, SharedKey) {
     let keys = SharedKey(Arc::new(Mutex::new(None)));
     let d = Headless::start(DaemonOptions {
-        db: dir.join("data").join("solo.db"),
+        db: dir.join("data").join(kudu_brand::DB_FILE),
         keys: Box::new(keys.clone()),
         host: Some(HOST.into()),
         test_notifications: false,
@@ -52,7 +52,7 @@ fn start(dir: &Path, flush_every_ms: i64) -> (Headless, SharedKey) {
 
 fn app(ts: Ms, id: &str) -> Signal {
     Signal::Heartbeat(Heartbeat {
-        bucket: BucketRef::new(BucketKind::App, "solo-mac-app", HOST),
+        bucket: BucketRef::new(BucketKind::App, "mac-app", HOST),
         ts,
         obs: Observation::App(AppObs {
             app_id: id.into(),
@@ -63,7 +63,7 @@ fn app(ts: Ms, id: &str) -> Signal {
 
 fn window(ts: Ms, id: &str, title: &str) -> Signal {
     Signal::Heartbeat(Heartbeat {
-        bucket: BucketRef::new(BucketKind::Window, "solo-mac-window", HOST),
+        bucket: BucketRef::new(BucketKind::Window, "mac-window", HOST),
         ts,
         obs: Observation::Window(WindowObs {
             app_id: id.into(),
@@ -155,7 +155,7 @@ fn the_socket_and_its_directory_are_private_and_a_second_daemon_is_refused() {
 }
 
 fn d_socket_exists(t: &tempfile::TempDir) -> bool {
-    t.path().join("data").join("solo.sock").exists()
+    t.path().join("data").join(kudu_brand::SOCKET_FILE).exists()
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_pause_through_the_socket_records_nothing() {
     }
     ok(&mut c, Request::Flush);
     d.shutdown();
-    let strings = stored_strings(&t.path().join("data/solo.db"), &keys);
+    let strings = stored_strings(&t.path().join("data").join(kudu_brand::DB_FILE), &keys);
     assert!(strings.iter().any(|s| s == "com.apple.textedit"));
     assert!(
         strings.iter().any(|s| s == "com.apple.preview"),
@@ -255,7 +255,7 @@ fn stopping_flushes_and_wipe_starts_an_empty_store_with_a_new_key() {
     }
     // No flush has happened yet (the interval is an hour); stopping must write the batch.
     d.shutdown();
-    let db = t.path().join("data/solo.db");
+    let db = t.path().join("data").join(kudu_brand::DB_FILE);
     assert!(stored_strings(&db, &keys)
         .iter()
         .any(|s| s == "com.apple.textedit"));

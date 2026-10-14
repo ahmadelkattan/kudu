@@ -115,7 +115,7 @@ pub fn serve(listener: UnixListener, paths: &Paths, tx: Sender<Msg>) -> Server {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let thread = std::thread::Builder::new()
-        .name("solo-socket".into())
+        .name("socket".into())
         .spawn(move || {
             let me = own_uid();
             for conn in listener.incoming() {
@@ -130,7 +130,7 @@ pub fn serve(listener: UnixListener, paths: &Paths, tx: Sender<Msg>) -> Server {
                 }
                 let tx = tx.clone();
                 let _ = std::thread::Builder::new()
-                    .name("solo-client".into())
+                    .name("client".into())
                     .spawn(move || {
                         let _ = handle(stream, tx);
                     });

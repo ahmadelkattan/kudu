@@ -1,30 +1,33 @@
-# solo
+# Kudu
 
 A local agent that understands how one person works across every app on their laptop, and
-keeps it on the laptop. `solo` is a codename.
+keeps it on the laptop. [yourkudu.com](https://yourkudu.com).
 
 This repository is the Rust workspace. Session I1 built the floor: the event model, the
 encrypted store, the privacy rules, the metric queries, and the three ways every later session
 is tested (synthetic persona weeks with answer keys, planted privacy traps, and a
 resource-budget harness). Session I2 made it real on macOS: a daemon that records the
 frontmost app, the focused window and its document, idle, lock and sleep, installed as a
-login item, with a live probe. Windows capture arrives in I3, the browser extension in I4.
+login item, with a live probe. Session R1 gave everything its name, from one place. Windows
+capture arrives in I3, the browser extension in I4.
 
 | crate | what it is |
 |---|---|
-| `crates/capture` (`solo-capture`) | what watchers observe, and the `Watcher` trait |
-| `crates/capture-macos` (`solo-capture-macos`) | the macOS watcher: NSWorkspace, Accessibility (shallow, observers first), idle, lock, sleep, clock jumps |
-| `crates/core` (`solo-core`) | heartbeat merge, encrypted store, privacy, pause/delete/export/wipe, metrics |
-| `crates/daemon` (`solo-daemon`) | `solo daemon`: the recorder thread, the local socket, the login item |
-| `crates/cli` (`solo`) | the one binary: `solo daemon` and every command |
-| `crates/fixtures` (`solo-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps |
-| `crates/budget` (`solo-budget`) | measures CPU, memory, wakeups and writes: of the core under load, or of a running daemon (`--pid`) |
-| `crates/testkit` (`solo-testkit`) | test-only: an independent SQLCipher page decryptor and byte scans |
-| `crates/e2e` (`solo-e2e`) | planted end-to-end tests on real apps (all ignored; `scripts/e2e-macos.sh`) |
+| `crates/brand` (`kudu-brand`) | every name the product leaves on a machine or shows a person, dev and release; no dependencies |
+| `crates/capture` (`kudu-capture`) | what watchers observe, and the `Watcher` trait |
+| `crates/capture-macos` (`kudu-capture-macos`) | the macOS watcher: NSWorkspace, Accessibility (shallow, observers first), idle, lock, sleep, clock jumps |
+| `crates/core` (`kudu-core`) | heartbeat merge, encrypted store, privacy, pause/delete/export/wipe, metrics |
+| `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket, the login item, the move from the old dev install |
+| `crates/cli` (`kudu-cli`) | the one binary, `kudu`: `kudu daemon` and every command |
+| `crates/fixtures` (`kudu-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps |
+| `crates/budget` (`kudu-budget`) | measures CPU, memory, wakeups and writes: of the core under load, or of a running daemon (`--pid`) |
+| `crates/testkit` (`kudu-testkit`) | test-only: an independent SQLCipher page decryptor and byte scans |
+| `crates/e2e` (`kudu-e2e`) | planted end-to-end tests on real apps (all ignored; `scripts/e2e-macos.sh`) |
 
-The macOS signals and which app gives which are in [docs/MACOS_SIGNALS.md](docs/MACOS_SIGNALS.md).
-
-The contract is in [docs/EVENTS.md](docs/EVENTS.md) and every metric's definition in
+Every name (the app, the bundle id, the folders, the files, the env-var prefix) is in
+[docs/BRAND.md](docs/BRAND.md), with where it lands on a machine. The macOS signals and which
+app gives which are in [docs/MACOS_SIGNALS.md](docs/MACOS_SIGNALS.md). The contract is in
+[docs/EVENTS.md](docs/EVENTS.md) and every metric's definition in
 [docs/METRICS.md](docs/METRICS.md). Session reports are in [docs/sessions/](docs/sessions/).
 
 ## Build
@@ -52,49 +55,61 @@ git config core.hooksPath .githooks
 scripts/install-macos.sh
 ```
 
-It builds `solo` (release), wraps it in `~/Applications/Solo Dev.app` (bundle id
-`app.solo.dev`, no Dock icon), signs it, and runs its `solo install`: a LaunchAgent
-(`~/Library/LaunchAgents/app.solo.dev.plist`, `RunAtLoad` and `KeepAlive`) that starts
-`solo daemon` now and at every login. The data lives in `~/Library/Application Support/solo/`
-(private to you: the directory is 0700, the socket and the database 0600), the key in your
-login Keychain, and the daemon's log (operational messages only, never captured data) in
-`~/Library/Logs/solo/daemon.log`.
+It builds `kudu` (release), wraps it in `~/Applications/Kudu Dev.app` (bundle id
+`com.yourkudu.kudu.dev`, no Dock icon), signs it, and runs its `kudu install`: a LaunchAgent
+(`~/Library/LaunchAgents/com.yourkudu.kudu.dev.plist`, `RunAtLoad` and `KeepAlive`) that starts
+`kudu daemon` now and at every login. The data lives in
+`~/Library/Application Support/Kudu Dev/` (private to you: the directory is 0700, the socket
+and the database 0600), the key in your login Keychain (service `com.yourkudu.kudu.dev`), and
+the daemon's log (operational messages only, never captured data) in
+`~/Library/Logs/Kudu Dev/daemon.log`.
 
-Then **grant Accessibility** to Solo Dev, so window titles and documents are recorded (without
+**If you installed the dev build before the rename**, `kudu install` moves it over first: it
+stops the old login item, moves the old data folder to `Kudu Dev` and renames the database,
+copies the key to the new Keychain item (macOS may ask you to allow that: it's in the
+foreground), opens the store with the new key and checks it, and only then deletes the old
+item and removes the old app. If any step fails before the old item is deleted, every step is
+undone and the old install keeps working; if both data folders exist, it touches neither and
+says so. `kudu status` names the old install while any of it is left. The steps and their
+tests are in `crates/daemon/src/migrate.rs`.
+
+Then **grant Accessibility** to Kudu Dev, so window titles and documents are recorded (without
 it: apps, idle, lock and sleep only). On Monterey: System Preferences → Security & Privacy →
-Privacy → Accessibility → click the lock → tick **Solo Dev** (or + and add
-`~/Applications/Solo Dev.app`). `solo status` says when it is granted (within 30 s, no restart).
+Privacy → Accessibility → click the lock → tick **Kudu Dev** (or + and add
+`~/Applications/Kudu Dev.app`). `kudu status` says when it is granted (within 30 s, no restart).
 
-Use the bundle's binary as `solo`, so it shares the daemon's Keychain access:
+Use the bundle's binary as `kudu`, so it shares the daemon's Keychain access:
 
 ```sh
-alias solo="$HOME/Applications/Solo Dev.app/Contents/MacOS/solo"
-solo status          # the daemon, the store, Accessibility, what is recorded right now
-solo probe           # events as they are recorded (after the privacy rules); --all for every heartbeat
-solo metrics --day today
-solo timeline --day today
-solo pause --minutes 30; solo resume
-solo uninstall       # stops the daemon and removes the login item; `solo wipe --yes` deletes the data
+alias kudu="$HOME/Applications/Kudu Dev.app/Contents/MacOS/kudu"
+kudu status          # the daemon, the store, Accessibility, what is recorded right now
+kudu probe           # events as they are recorded (after the privacy rules); --all for every heartbeat
+kudu metrics --day today
+kudu timeline --day today
+kudu pause --minutes 30; kudu resume
+kudu uninstall       # stops the daemon and removes the login item; `kudu wipe --yes` deletes the data
+kudu brand           # every name this build leaves on the machine
 ```
 
 While the daemon runs, every command goes through its socket; only the daemon opens the store.
 
-**Signing.** The bundle is signed with the self-signed identity `solo dev` from your login
-Keychain when you run the script from a terminal, so the Accessibility grant survives rebuilds.
-`codesign` asks once, in a dialog, to use that identity's private key: choose **Always Allow**
-(or allow it once and for all from a terminal:
-`security set-key-partition-list -S apple-tool:,apple:,codesign: -s -D "solo dev" -t private ~/Library/Keychains/login.keychain-db`,
+**Signing.** The bundle is signed with your self-signed dev identity (named in
+`crates/brand`; `kudu brand` prints it as `SIGNING_IDENTITY`) when you run the script from a
+terminal, so the Accessibility grant survives rebuilds. `codesign` asks once, in a dialog, to
+use that identity's private key: choose **Always Allow** (or allow it once and for all from a
+terminal:
+`security set-key-partition-list -S apple-tool:,apple:,codesign: -s -D "<the identity>" -t private ~/Library/Keychains/login.keychain-db`,
 which asks for your login password). Unattended runs (no terminal) sign ad hoc, and an ad-hoc
-build needs Accessibility granted again after each rebuild. Set `SOLO_SIGN=identity|adhoc` to
+build needs Accessibility granted again after each rebuild. Set `KUDU_SIGN=identity|adhoc` to
 choose.
 
 **The Keychain after a rebuild.** macOS ties a Keychain item to the exact build that may read it
 (for code signed without an Apple Team ID, by its hash), so every rebuild must be approved once.
-`solo install` (run by the script) reads the key in the foreground, where macOS can ask you
+`kudu install` (run by the script) reads the key in the foreground, where macOS can ask you
 (enter your password, **Always Allow**), then restarts the daemon, which reads it without a
 dialog. The daemon itself never shows one: if it can't read the key, it records nothing,
-`solo status` says why, and running `scripts/install-macos.sh` (or the bundle's
-`solo install`) again fixes it.
+`kudu status` says why, and running `scripts/install-macos.sh` (or the bundle's
+`kudu install`) again fixes it.
 
 ## Run the CLI on a fixture
 
@@ -102,19 +117,20 @@ The CLI keeps its key in the OS key store by default. For development, point it 
 file instead, so nothing asks for keychain access:
 
 ```sh
-export SOLO_DB=/tmp/solo-dev/solo.db
-export SOLO_DEV_KEY_FILE=/tmp/solo-dev/dev.key   # dev only: the key in a plain file
+export KUDU_DB=/tmp/kudu-dev/kudu.db
+export KUDU_DEV_KEY_FILE=/tmp/kudu-dev/dev.key   # dev only: the key in a plain file
 
-cargo run -p solo-cli -- ingest --persona multi-hat     # a synthetic week into the store
-cargo run -p solo-cli -- metrics --week                 # every metric for that week
-cargo run -p solo-cli -- timeline --day 2026-10-07      # one day, segment by segment
-cargo run -p solo-cli -- delete --last-hour             # or --today, or --from/--to
-cargo run -p solo-cli -- export --out export.json
-cargo run -p solo-cli -- wipe --yes                     # database and key, gone
+cargo run -p kudu-cli -- ingest --persona multi-hat     # a synthetic week into the store
+cargo run -p kudu-cli -- metrics --week                 # every metric for that week
+cargo run -p kudu-cli -- timeline --day 2026-10-07      # one day, segment by segment
+cargo run -p kudu-cli -- delete --last-hour             # or --today, or --from/--to
+cargo run -p kudu-cli -- export --out export.json
+cargo run -p kudu-cli -- wipe --yes                     # database and key, gone
 ```
 
-`cargo run -p solo-cli -- --help` lists everything, including `fixture` (write a persona's
-signals as JSON Lines), `key` (compare against the answer key) and `pause` / `resume`.
+`cargo run -p kudu-cli -- --help` lists everything, including `fixture` (write a persona's
+signals as JSON Lines), `key` (compare against the answer key), `pause` / `resume` and
+`brand`.
 
 ## Test
 
@@ -122,19 +138,25 @@ signals as JSON Lines), `key` (compare against the answer key) and `pause` / `re
 cargo test --workspace
 ```
 
-What the tests prove, and how each one is known to be able to fail, is in the session report.
+What the tests prove, and how each one is known to be able to fail, is in the session reports.
 To re-prove the second part, break the design on purpose and watch the right tests fail:
 
 ```sh
-python3 scripts/mutation-check.py         # 43 deliberate breakages, each must be caught
+python3 scripts/mutation-check.py         # deliberate breakages, each must be caught
 scripts/test-secret-check.sh              # the pre-commit secret check refuses what it should
 ```
+
+**Names live in one place.** `cargo test -p kudu-brand` scans the repository: no Rust string
+literal outside `crates/brand`, and no line of a script, workflow or plist template, may spell
+a name (use the `kudu_brand` constants; scripts `source scripts/brand.sh` and read the names
+from the binary with `kudu brand --shell`), and nothing a person or a machine sees may use the
+codename. [docs/BRAND.md](docs/BRAND.md) has the rules.
 
 The one test that touches the real OS key store is ignored by default (a rebuilt, unsigned
 binary can make macOS ask for keychain access):
 
 ```sh
-cargo test -p solo-core --test keychain -- --ignored
+cargo test -p kudu-core --test keychain -- --ignored
 ```
 
 ## End-to-end tests on a Mac
@@ -143,7 +165,7 @@ cargo test -p solo-core --test keychain -- --ignored
 scripts/e2e-macos.sh
 ```
 
-They run the real `solo` against real apps: app switches (TextEdit, Finder, Preview, a
+They run the real `kudu` against real apps: app switches (TextEdit, Finder, Preview, a
 browser) landing within 2 s, TextEdit's document going untitled → edited → saved → edited →
 closed, Preview opening a PDF, Keychain Access (excluded) leaving no trace, a page with a
 planted title in a separate Chrome instance never landing, a planted file name landing
@@ -168,7 +190,7 @@ cargo deny check
 ## Budget harness
 
 ```sh
-cargo run --release -p solo-budget -- --duration 120
+cargo run --release -p kudu-budget -- --duration 120
 ```
 
 Two minutes of one window heartbeat a second, about ten app switches a minute and browser
@@ -180,7 +202,7 @@ FILE` saves the numbers; CI prints them for each OS.
 The running daemon, measured from outside:
 
 ```sh
-target/release/solo-budget --pid PID --duration 3600 --socket ~/Library/Application\ Support/solo/solo.sock
+target/release/kudu-budget --pid PID --duration 3600 --socket ~/Library/Application\ Support/Kudu\ Dev/kudu.sock
 scripts/budget-macos.sh 60 15          # a 60-minute workload against the installed daemon
 python3 scripts/other-apps-macos.py    # Chrome's and an Electron app's CPU, daemon on vs off
 ```

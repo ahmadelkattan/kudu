@@ -32,3 +32,6 @@
 *.mlmodel
 *.mlpackage/
 /models/
+
+# Python bytecode
+__pycache__/

@@ -8,8 +8,8 @@ use crate::privacy::{normalize_app_id, Policy};
 use crate::store::{DeleteReport, Store};
 use crate::time::DAY_MS;
 use crate::{Error, Ms, Result};
+use kudu_capture::{BucketRef, Heartbeat, Signal, SystemSignal};
 use serde::{Deserialize, Serialize};
-use solo_capture::{BucketRef, Heartbeat, Signal, SystemSignal};
 use std::borrow::Cow;
 
 pub const SETTING_PAUSE: &str = "pause";
@@ -91,7 +91,7 @@ impl Recorder {
     }
 
     /// Like [`Recorder::heartbeat`], and also returns the data as it is kept, after the privacy
-    /// rules (`None` when the heartbeat was dropped). `solo probe` shows exactly this, never
+    /// rules (`None` when the heartbeat was dropped). `kudu probe` shows exactly this, never
     /// the raw observation.
     pub fn heartbeat_traced(&mut self, hb: &Heartbeat) -> Result<(Outcome, Option<EventData>)> {
         if hb.obs.kind() != hb.bucket.kind {

@@ -3,8 +3,8 @@
 
 use crate::model::{Bucket, EventData, StoredEvent};
 use crate::Ms;
+use kudu_capture::BucketKind;
 use serde::{Deserialize, Serialize};
-use solo_capture::BucketKind;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

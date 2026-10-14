@@ -1,5 +1,5 @@
-//! `solo`: one binary for everything. `solo daemon` is the always-on recorder; every other
-//! command is the CLI. While a daemon owns the store, the CLI talks to it through its local
+//! The one binary for everything (its name is `kudu_brand::BIN`). Its `daemon` command is the
+//! always-on recorder; every other command is the CLI. While a daemon owns the store, the CLI talks to it through its local
 //! socket and never opens the store itself; with no daemon running it opens the store directly.
 //! The fixture commands (`ingest`, `fixture`, `key`) are for development; see the README.
 
@@ -8,21 +8,22 @@ mod render;
 mod zone;
 
 use clap::{Parser, Subcommand};
-use solo_core::key::{DevFileKeyProvider, KeyProvider, KeychainKeyProvider};
-use solo_core::metrics::{self, Metrics, MetricsConfig};
-use solo_core::recorder::{self, Recorder};
-use solo_core::segments::Segment;
-use solo_core::store::Store;
-use solo_core::time::{
+use kudu_brand::{ACTIVE, BIN};
+use kudu_core::key::{DevFileKeyProvider, KeyProvider, KeychainKeyProvider};
+use kudu_core::metrics::{self, Metrics, MetricsConfig};
+use kudu_core::recorder::{self, Recorder};
+use kudu_core::segments::Segment;
+use kudu_core::store::Store;
+use kudu_core::time::{
     local, local_midnight, Date, FixedOffset, TimeZone, WorkingHours, HOUR_MS, MINUTE_MS,
 };
-use solo_core::Ms;
-use solo_daemon::lock::{self, StoreLock};
-use solo_daemon::paths::{self, Paths};
-use solo_daemon::proto::SettingsReport;
+use kudu_core::Ms;
+use kudu_daemon::lock::{self, StoreLock};
+use kudu_daemon::paths::{self, Paths};
+use kudu_daemon::proto::SettingsReport;
 #[cfg(unix)]
-use solo_daemon::proto::{Request, Response, StatusReport};
-use solo_fixtures::{week, PersonaId, Settings, Week, DEFAULT_SEED};
+use kudu_daemon::proto::{Request, Response, StatusReport};
+use kudu_fixtures::{week, PersonaId, Settings, Week, DEFAULT_SEED};
 use std::error::Error;
 use std::path::PathBuf;
 use zone::{now_ms, LocalZone};
@@ -30,20 +31,20 @@ use zone::{now_ms, LocalZone};
 type CliResult<T> = Result<T, Box<dyn Error>>;
 
 const SETTING_UTC_OFFSET_MIN: &str = "utc_offset_min";
-const SETTING_METRICS_CONFIG: &str = solo_daemon::service::SETTING_METRICS_CONFIG;
+const SETTING_METRICS_CONFIG: &str = kudu_daemon::service::SETTING_METRICS_CONFIG;
 
 #[derive(Parser)]
 #[command(
-    name = "solo",
+    name = BIN,
     version,
-    about = "solo: a local, private record of how you work. `solo daemon` records; the rest reads and manages it."
+    about = "A local, private record of how you work. The `daemon` command records; the rest read and manage what it records."
 )]
 struct Cli {
     /// Path to the encrypted database. Default: the OS data directory.
-    #[arg(long, env = "SOLO_DB", global = true)]
+    #[arg(long, env = kudu_brand::ENV_DB, global = true)]
     db: Option<PathBuf>,
     /// A plain-hex key file to use instead of the OS key store. Development only.
-    #[arg(long, env = "SOLO_DEV_KEY_FILE", global = true)]
+    #[arg(long, env = kudu_brand::ENV_DEV_KEY_FILE, global = true)]
     dev_key_file: Option<PathBuf>,
     /// The OS key store account that holds this store's key.
     #[arg(long, global = true, default_value = "default", hide = true)]
@@ -68,21 +69,22 @@ enum Command {
     },
     /// Install the daemon as a login item (a LaunchAgent) and start it.
     Install {
-        #[arg(long, hide = true, default_value = solo_daemon_label())]
+        #[arg(long, hide = true, default_value = ACTIVE.launchd_label())]
         label: String,
-        /// Allow installing a binary that isn't inside Solo Dev.app (tests).
+        /// Allow installing a binary that isn't inside the app bundle (tests).
         #[arg(long, hide = true)]
         allow_unbundled: bool,
-        /// Where launchd writes the daemon's log. Default: ~/Library/Logs/solo/daemon.log.
+        /// Where launchd writes the daemon's log. Default: daemon.log in the app's folder in
+        /// ~/Library/Logs.
         #[arg(long, hide = true)]
         log: Option<PathBuf>,
         /// Pass --test-notifications to the daemon (tests).
         #[arg(long, hide = true)]
         test_notifications: bool,
     },
-    /// Stop the daemon and remove the login item. Your data stays (`solo wipe` removes it).
+    /// Stop the daemon and remove the login item. Your data stays (`wipe` removes it).
     Uninstall {
-        #[arg(long, hide = true, default_value = solo_daemon_label())]
+        #[arg(long, hide = true, default_value = ACTIVE.launchd_label())]
         label: String,
     },
     /// Show events live, as the daemon records them (after the privacy rules).
@@ -198,16 +200,22 @@ enum Command {
     },
     /// Delete everything older than the retention period, if one is set.
     Prune,
-}
-
-const fn solo_daemon_label() -> &'static str {
-    "app.solo.dev"
+    /// Print every name this build leaves on a machine: the app, the bundle id, the folders.
+    Brand {
+        /// `BRAND_<NAME>='value'` lines, for `eval "$(kudu brand --shell)"` in a script.
+        #[arg(long)]
+        shell: bool,
+        /// One JSON object.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() {
-    // Files solo creates (the database and its WAL, exports) are readable by the user only.
+    // Files this binary creates (the database and its WAL, exports) are readable by the user
+    // only.
     #[cfg(unix)]
-    solo_daemon::run::private_umask();
+    kudu_daemon::run::private_umask();
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);
@@ -266,6 +274,7 @@ fn run() -> CliResult<()> {
         Command::Exclude { app, domain } => cmd_exclude(&cli, app.clone(), domain.clone()),
         Command::Retention { days, off } => cmd_retention(&cli, *days, *off),
         Command::Prune => cmd_prune(&cli),
+        Command::Brand { shell, json } => cmd_brand(*shell, *json),
     }
 }
 
@@ -304,24 +313,27 @@ struct Direct {
 /// How a command reaches the data: through the daemon, or directly.
 enum Access {
     #[cfg(unix)]
-    Daemon(solo_daemon::client::Client),
+    Daemon(kudu_daemon::client::Client),
     Direct(Box<Direct>),
 }
 
 fn open_direct(cli: &Cli) -> CliResult<Direct> {
     let paths = store_paths(cli)?;
     std::fs::create_dir_all(&paths.dir)?;
-    let lock = lock::try_lock(&paths.lock)?.ok_or(
-        "a solo daemon holds this store but isn't answering on its socket; check `solo status` or its log",
-    )?;
+    let lock = lock::try_lock(&paths.lock)?.ok_or_else(|| {
+        format!(
+            "a daemon holds this store but isn't answering on its socket; check `{BIN} status` \
+             or its log"
+        )
+    })?;
     let keys = key_provider(cli);
     let store = Store::open(&paths.db, keys.as_ref())?;
     Ok(Direct { store, _lock: lock })
 }
 
 #[cfg(unix)]
-fn daemon_client(cli: &Cli) -> CliResult<Option<solo_daemon::client::Client>> {
-    Ok(solo_daemon::client::Client::connect(&store_paths(cli)?)?)
+fn daemon_client(cli: &Cli) -> CliResult<Option<kudu_daemon::client::Client>> {
+    Ok(kudu_daemon::client::Client::connect(&store_paths(cli)?)?)
 }
 
 fn access(cli: &Cli) -> CliResult<Access> {
@@ -337,7 +349,7 @@ fn refuse_if_daemon(cli: &Cli, what: &str) -> CliResult<()> {
     #[cfg(unix)]
     if daemon_client(cli)?.is_some() {
         return Err(format!(
-            "a solo daemon is recording into this store; `{what}` works on a separate one (--db)"
+            "a daemon is recording into this store; `{what}` works on a separate one (--db)"
         )
         .into());
     }
@@ -346,7 +358,7 @@ fn refuse_if_daemon(cli: &Cli, what: &str) -> CliResult<()> {
 }
 
 #[cfg(unix)]
-fn call(client: &mut solo_daemon::client::Client, req: Request) -> CliResult<serde_json::Value> {
+fn call(client: &mut kudu_daemon::client::Client, req: Request) -> CliResult<serde_json::Value> {
     let resp: Response = client.request(&req)?;
     if resp.ok {
         Ok(resp.data.unwrap_or_default())
@@ -362,7 +374,7 @@ fn resolve_host(cli: &Cli, store: &Store) -> CliResult<String> {
     if let Some(h) = &cli.host {
         return Ok(h.clone());
     }
-    if let Some(h) = store.setting::<String>(solo_daemon::service::SETTING_HOST)? {
+    if let Some(h) = store.setting::<String>(kudu_daemon::service::SETTING_HOST)? {
         return Ok(h);
     }
     store
@@ -416,7 +428,7 @@ fn metrics_config_from(s: &Settings) -> MetricsConfig {
 
 #[cfg(unix)]
 fn cmd_daemon(cli: &Cli, test_notifications: bool, flush_every_ms: i64) -> CliResult<()> {
-    solo_daemon::run::run(solo_daemon::run::DaemonOptions {
+    kudu_daemon::run::run(kudu_daemon::run::DaemonOptions {
         db: db_path(cli)?,
         keys: key_provider(cli),
         host: cli.host.clone(),
@@ -439,24 +451,36 @@ fn cmd_install(
     log: Option<PathBuf>,
     test_notifications: bool,
 ) -> CliResult<()> {
-    use solo_daemon::launchd::{self, Agent};
+    use kudu_daemon::launchd::{self, Agent};
     let exe = std::env::current_exe()?.canonicalize()?;
     if !launchd::inside_app_bundle(&exe) && !allow_unbundled {
         return Err(format!(
-            "{} is not inside Solo Dev.app. Run scripts/install-macos.sh, which builds, signs and \
-             installs ~/Applications/Solo Dev.app and then runs its `solo install`, so the \
+            "{} is not inside {app}. Run scripts/install-macos.sh, which builds, signs and \
+             installs ~/Applications/{app} and then runs its `{BIN} install`, so the \
              Accessibility grant and the Keychain rule apply to the daemon.",
-            exe.display()
+            exe.display(),
+            app = ACTIVE.app_bundle,
         )
         .into());
     }
+    // The dev install made before the rename moves over first, if there is one. Only the
+    // default store, under this build's own label: a test install never touches it.
+    let migrated = if cli.db.is_none()
+        && cli.dev_key_file.is_none()
+        && cli.keychain_account == "default"
+        && label == ACTIVE.launchd_label()
+    {
+        migrate_old_install(cli)?
+    } else {
+        None
+    };
     let paths = store_paths(cli)?;
     paths.ensure_dir()?;
     // Read or create the key now, in the foreground: if macOS needs your approval for this
     // build to read it, it asks here, once, and the daemon (this same binary) then reads it
     // without ever showing a dialog.
     let keys = key_provider(cli);
-    let (_key, created) = solo_core::key::load_or_create(keys.as_ref())?;
+    let (_key, created) = kudu_core::key::load_or_create(keys.as_ref())?;
     println!(
         "key: {} in {}",
         if created { "created" } else { "found" },
@@ -492,9 +516,19 @@ fn cmd_install(
     // Wait for the socket.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
-        if let Some(mut c) = solo_daemon::client::Client::connect(&paths)? {
+        if let Some(mut c) = kudu_daemon::client::Client::connect(&paths)? {
             let st: StatusReport = serde_json::from_value(call(&mut c, Request::Status)?)?;
             print_daemon_status(&st);
+            if migrated.is_some() {
+                println!(
+                    "\nAccessibility must now be granted to {name}: System Preferences → Security \
+                     & Privacy → Privacy → Accessibility, click the lock, tick \"{name}\" (or + and \
+                     add ~/Applications/{app}). Remove \"{old}\" from that list: it is gone.",
+                    name = ACTIVE.display_name,
+                    app = ACTIVE.app_bundle,
+                    old = kudu_brand::LEGACY_DISPLAY_NAME,
+                );
+            }
             return Ok(());
         }
         if std::time::Instant::now() > deadline {
@@ -506,6 +540,36 @@ fn cmd_install(
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
+}
+
+/// Moves the old dev install over (`kudu_daemon::migrate`), printing what it does. Stops the
+/// install, with nothing changed, if it can't.
+#[cfg(target_os = "macos")]
+fn migrate_old_install(cli: &Cli) -> CliResult<Option<kudu_daemon::migrate::Report>> {
+    use kudu_daemon::migrate::{self, Layout, System};
+    let layout = Layout::macos(&paths::home()?, &ACTIVE);
+    let old_keys = KeychainKeyProvider::with_service(
+        kudu_brand::LEGACY_KEYCHAIN_SERVICE,
+        cli.keychain_account.clone(),
+    );
+    let new_keys = KeychainKeyProvider::new(cli.keychain_account.clone());
+    let report = migrate::migrate(&layout, &System, &old_keys, &new_keys, &mut |s| {
+        println!("{s}")
+    })?;
+    if let Some(r) = &report {
+        println!(
+            "moved the old {} install over to {}:",
+            kudu_brand::LEGACY_DISPLAY_NAME,
+            ACTIVE.display_name
+        );
+        for line in &r.done {
+            println!("  {line}");
+        }
+        for w in &r.warnings {
+            println!("  warning: {w}");
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -521,11 +585,11 @@ fn cmd_install(
 
 #[cfg(target_os = "macos")]
 fn cmd_uninstall(label: &str) -> CliResult<()> {
-    match solo_daemon::launchd::uninstall(label)? {
+    match kudu_daemon::launchd::uninstall(label)? {
         Some(p) => println!("stopped the daemon and removed {}", p.display()),
         None => println!("no login item {label} was installed"),
     }
-    println!("your data is still there; `solo wipe --yes` deletes it and its key");
+    println!("your data is still there; `{BIN} wipe --yes` deletes it and its key");
     Ok(())
 }
 
@@ -537,10 +601,10 @@ fn cmd_uninstall(_label: &str) -> CliResult<()> {
 #[cfg(unix)]
 fn cmd_probe(cli: &Cli, all: bool, json: bool, seconds: Option<u64>) -> CliResult<()> {
     let Some(mut c) = daemon_client(cli)? else {
-        return Err(
-            "no daemon is running for this store (`solo install`, or `solo daemon` in a terminal)"
-                .into(),
-        );
+        return Err(format!(
+            "no daemon is running for this store (`{BIN} install`, or `{BIN} daemon` in a terminal)"
+        )
+        .into());
     };
     let deadline = seconds.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s));
     if let Some(s) = seconds {
@@ -641,11 +705,11 @@ fn cmd_fixture(persona: &str, seed: Option<u64>, out: Option<PathBuf>) -> CliRes
     match out {
         Some(path) => {
             let mut f = std::fs::File::create(&path)?;
-            solo_fixtures::write_jsonl(&w, &mut f)?;
+            kudu_fixtures::write_jsonl(&w, &mut f)?;
         }
         None => {
             let mut stdout = std::io::stdout();
-            solo_fixtures::write_jsonl(&w, &mut stdout)?;
+            kudu_fixtures::write_jsonl(&w, &mut stdout)?;
         }
     }
     Ok(())
@@ -862,19 +926,19 @@ fn cmd_wipe(cli: &Cli, yes: bool) -> CliResult<()> {
             v["key_store"].as_str().unwrap_or("?")
         );
         println!(
-            "it keeps recording, into an empty store with a new key; `solo uninstall` stops it"
+            "it keeps recording, into an empty store with a new key; `{BIN} uninstall` stops it"
         );
         return Ok(());
     }
     let paths = store_paths(cli)?;
     let _lock = lock::try_lock(&paths.lock)?
-        .ok_or("a solo daemon holds this store but isn't answering; stop it first")?;
+        .ok_or("a daemon holds this store but isn't answering; stop it first")?;
     let keys = key_provider(cli);
-    let existed: Vec<_> = solo_core::store::database_files(&paths.db)
+    let existed: Vec<_> = kudu_core::store::database_files(&paths.db)
         .into_iter()
         .filter(|f| f.exists())
         .collect();
-    solo_core::store::wipe(&paths.db, keys.as_ref())?;
+    kudu_core::store::wipe(&paths.db, keys.as_ref())?;
     if existed.is_empty() {
         println!("no database files existed at {}", paths.db.display());
     } else {
@@ -933,7 +997,7 @@ fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
 fn print_daemon_status(st: &StatusReport) {
     let up = (st.now_ms - st.started_ms) / 1000;
     println!(
-        "daemon: running (pid {}, up {}h {:02}m {:02}s, solo {})",
+        "daemon: running (pid {}, up {}h {:02}m {:02}s, {BIN} {})",
         st.pid,
         up / 3600,
         (up / 60) % 60,
@@ -945,8 +1009,9 @@ fn print_daemon_status(st: &StatusReport) {
     if let Some(e) = &st.store_error {
         println!("STORE NOT OPEN, nothing is recorded: {e}");
         println!(
-            "  If this build may not read the key yet, run `solo install` from Solo Dev.app once \
-             (it asks you to approve) and the daemon picks the key up within a minute."
+            "  If this build may not read the key yet, run `{BIN} install` from {} once (it asks \
+             you to approve) and the daemon picks the key up within a minute.",
+            ACTIVE.app_bundle
         );
     }
     if let Some(v) = &st.sqlcipher {
@@ -961,7 +1026,7 @@ fn print_daemon_status(st: &StatusReport) {
                 "no, paused until {}",
                 render::clock(local(&LocalZone, u).ms_of_day)
             ),
-            None => "no, paused (`solo resume`)".into(),
+            None => format!("no, paused (`{BIN} resume`)"),
         }
     } else if st.locked {
         "no, the screen is locked".into()
@@ -1024,6 +1089,7 @@ fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
             print_daemon_status(&st);
             let s: SettingsReport = serde_json::from_value(call(&mut c, Request::Settings)?)?;
             print_settings(&s);
+            print_old_install();
         }
         return Ok(());
     }
@@ -1040,6 +1106,7 @@ fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
         return Ok(());
     }
     println!("daemon: not running for this store");
+    print_old_install();
     println!("db: {}", paths.db.display());
     println!("key store: {}", keys.describe());
     println!("exists: {exists}");
@@ -1074,6 +1141,24 @@ fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
         paused: store.setting(recorder::SETTING_PAUSE)?,
     });
     Ok(())
+}
+
+/// Names the dev install made before the rename, if any of it is still here. Never reads the
+/// Keychain, so it never asks anything.
+fn print_old_install() {
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = paths::home() {
+        use kudu_daemon::migrate::{detect, Layout, System};
+        let l = Layout::macos(&home, &ACTIVE);
+        let found = detect(&l, &System);
+        if found.any() {
+            println!(
+                "OLD INSTALL: {}. `{BIN} install` (from ~/Applications/{}) moves it over.",
+                found.describe(&l),
+                ACTIVE.app_bundle
+            );
+        }
+    }
 }
 
 fn print_settings(s: &SettingsReport) {
@@ -1199,6 +1284,72 @@ fn cmd_prune(cli: &Cli) -> CliResult<()> {
     match report {
         Some((d, t, s)) => println!("deleted: {d} trimmed: {t} split: {s}"),
         None => println!("no retention period set"),
+    }
+    Ok(())
+}
+
+/// Every name, as `(NAME, value)`, with this machine's paths filled in.
+fn brand_vars() -> CliResult<Vec<(&'static str, String)>> {
+    use kudu_brand::{DB_FILE, ENV_PREFIX, LOCK_FILE, LOG_FILE, SOCKET_FILE};
+    let n = &ACTIVE;
+    let data = paths::data_dir(n)?;
+    let show = |p: PathBuf| p.display().to_string();
+    let mut v = vec![
+        ("BIN", BIN.to_string()),
+        ("DISPLAY_NAME", n.display_name.into()),
+        ("APP_BUNDLE", n.app_bundle.into()),
+        ("BUNDLE_ID", n.bundle_id.into()),
+        ("LAUNCHD_LABEL", n.launchd_label().into()),
+        ("KEYCHAIN_SERVICE", n.keychain_service().into()),
+        ("SIGNING_IDENTITY", n.signing_identity.into()),
+        ("NATIVE_MESSAGING_HOST", n.native_messaging_host().into()),
+        ("MCP_SERVER", n.mcp_server.into()),
+        ("DATA_DIR", show(data.clone())),
+        ("DB", show(data.join(DB_FILE))),
+        ("SOCKET", show(data.join(SOCKET_FILE))),
+        ("DB_FILE", DB_FILE.into()),
+        ("SOCKET_FILE", SOCKET_FILE.into()),
+        ("LOCK_FILE", LOCK_FILE.into()),
+        ("LOG_FILE", LOG_FILE.into()),
+        ("ENV_PREFIX", ENV_PREFIX.into()),
+        (
+            "TEST_NOTIFICATION_PREFIX",
+            kudu_brand::TEST_NOTIFICATION_PREFIX.into(),
+        ),
+    ];
+    if cfg!(target_os = "macos") {
+        let home = paths::home()?;
+        v.push(("APP", show(paths::app_bundle_in(&home, n.app_bundle))));
+        v.push((
+            "LAUNCH_AGENT_PLIST",
+            show(paths::launch_agent_plist(&home, n.launchd_label())),
+        ));
+        v.push(("LOG", show(paths::default_log()?)));
+    }
+    Ok(v)
+}
+
+/// `'value'` for a POSIX shell.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn cmd_brand(shell: bool, json: bool) -> CliResult<()> {
+    let vars = brand_vars()?;
+    if shell {
+        for (k, v) in &vars {
+            println!("BRAND_{k}={}", shell_quote(v));
+        }
+    } else if json {
+        let map: serde_json::Map<String, serde_json::Value> = vars
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.into()))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&map)?);
+    } else {
+        for (k, v) in &vars {
+            println!("{k:<26} {v}");
+        }
     }
     Ok(())
 }

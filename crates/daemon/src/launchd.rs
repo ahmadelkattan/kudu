@@ -2,16 +2,19 @@
 //! session with `launchctl bootstrap gui/<uid>` (`SMAppService` needs macOS 13; this runs on 12).
 //! `RunAtLoad` starts it at login, `KeepAlive` restarts it if it dies.
 
+use crate::paths::launch_agent_plist;
+use kudu_brand::ACTIVE;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const LABEL: &str = "app.solo.dev";
+/// This build's label (the bundle id).
+pub const LABEL: &str = ACTIVE.launchd_label();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub label: String,
-    /// The `solo` binary inside `Solo Dev.app`, so the Accessibility grant and the Keychain rule
-    /// apply to it.
+    /// The binary inside the app bundle, so the Accessibility grant and the Keychain rule apply
+    /// to it.
     pub program: PathBuf,
     /// Arguments after the program: `daemon` and any options.
     pub args: Vec<String>,
@@ -64,10 +67,7 @@ impl Agent {
 }
 
 pub fn plist_path(label: &str) -> std::io::Result<PathBuf> {
-    let home = std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("HOME is not set"))?;
-    Ok(PathBuf::from(home)
-        .join("Library/LaunchAgents")
-        .join(format!("{label}.plist")))
+    Ok(launch_agent_plist(&crate::paths::home()?, label))
 }
 
 fn domain() -> String {
@@ -103,7 +103,35 @@ pub fn install(agent: &Agent) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Stops the agent and removes its plist. The data stays (`solo wipe` removes it).
+/// Whether launchd has the agent loaded (running or not).
+pub fn loaded(label: &str) -> bool {
+    launchctl(&["print", &format!("{}/{label}", domain())]).is_ok_and(|(ok, _)| ok)
+}
+
+/// Stops the agent and unloads it, if it is loaded. Its plist stays.
+pub fn bootout(label: &str) -> Result<(), String> {
+    if !loaded(label) {
+        return Ok(());
+    }
+    let (ok, text) =
+        launchctl(&["bootout", &format!("{}/{label}", domain())]).map_err(|e| e.to_string())?;
+    if !ok && loaded(label) {
+        return Err(format!("launchctl bootout {label} failed: {text}"));
+    }
+    Ok(())
+}
+
+/// Loads (and so starts) the agent described by the plist at `path`.
+pub fn bootstrap(path: &Path) -> Result<(), String> {
+    let (ok, text) =
+        launchctl(&["bootstrap", &domain(), &path.to_string_lossy()]).map_err(|e| e.to_string())?;
+    if !ok {
+        return Err(format!("launchctl bootstrap failed: {text}"));
+    }
+    Ok(())
+}
+
+/// Stops the agent and removes its plist. The data stays (`wipe` removes it).
 pub fn uninstall(label: &str) -> Result<Option<PathBuf>, String> {
     let path = plist_path(label).map_err(|e| e.to_string())?;
     let _ = launchctl(&["bootout", &format!("{}/{label}", domain())]);
@@ -140,27 +168,51 @@ pub fn inside_app_bundle(exe: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::{app_bundle_in, bundle_binary};
+    use kudu_brand::BIN;
 
     #[test]
     fn the_plist_keeps_the_daemon_alive_at_login() {
+        let home = Path::new("/Users/a");
+        let program = bundle_binary(&app_bundle_in(home, ACTIVE.app_bundle));
+        let log = crate::paths::macos_log_dir(home, ACTIVE.folder).join(crate::paths::LOG_FILE);
         let a = Agent {
             label: LABEL.into(),
-            program: "/Users/a/Applications/Solo Dev.app/Contents/MacOS/solo".into(),
+            program: program.clone(),
             args: vec!["daemon".into(), "--db".into(), "/tmp/x & <y>.db".into()],
-            log: "/Users/a/Library/Logs/solo/daemon.log".into(),
+            log: log.clone(),
         };
         let p = a.plist();
-        assert!(p.contains("<key>Label</key>\n    <string>app.solo.dev</string>"));
+        let string = |v: &str| format!("<string>{v}</string>");
+        assert!(p.contains(&format!(
+            "<key>Label</key>\n    {}",
+            string(ACTIVE.bundle_id)
+        )));
         assert!(p.contains("<key>RunAtLoad</key>\n    <true/>"));
         assert!(p.contains("<key>KeepAlive</key>\n    <true/>"));
-        assert!(
-            p.contains("<string>/Users/a/Applications/Solo Dev.app/Contents/MacOS/solo</string>")
-        );
+        assert!(p.contains(&string(&program.to_string_lossy())));
+        assert!(p.contains(&format!(
+            "<key>StandardErrorPath</key>\n    {}",
+            string(&log.to_string_lossy())
+        )));
         assert!(
             p.contains("<string>/tmp/x &amp; &lt;y&gt;.db</string>"),
             "escaped"
         );
         assert!(p.contains("<string>Aqua</string>"));
+        // The program is the active build's binary in its app, the log in its folder.
+        assert!(program.starts_with(format!("/Users/a/Applications/{}", ACTIVE.app_bundle)));
+        assert!(program.ends_with(format!("Contents/MacOS/{BIN}")));
+        assert!(log.starts_with(format!("/Users/a/Library/Logs/{}", ACTIVE.folder)));
+        // Nothing of the old name, in any case.
+        let lower = p.to_lowercase();
+        for old in [
+            kudu_brand::LEGACY_LABEL,
+            kudu_brand::LEGACY_FOLDER,
+            kudu_brand::LEGACY_DISPLAY_NAME,
+        ] {
+            assert!(!lower.contains(&old.to_lowercase()), "{old} in the plist");
+        }
         // A plist the system's own parser accepts.
         #[cfg(target_os = "macos")]
         {
@@ -182,11 +234,17 @@ mod tests {
 
     #[test]
     fn app_bundle_paths() {
-        assert!(inside_app_bundle(Path::new(
-            "/Users/a/Applications/Solo Dev.app/Contents/MacOS/solo"
-        )));
-        assert!(!inside_app_bundle(Path::new(
-            "/Users/a/solo/target/release/solo"
-        )));
+        let home = Path::new("/Users/a");
+        assert!(inside_app_bundle(&bundle_binary(&app_bundle_in(
+            home,
+            ACTIVE.app_bundle
+        ))));
+        assert!(!inside_app_bundle(
+            &home.join("src/target/release").join(BIN)
+        ));
+        assert_eq!(
+            launch_agent_plist(home, LABEL),
+            home.join(format!("Library/LaunchAgents/{}.plist", ACTIVE.bundle_id))
+        );
     }
 }

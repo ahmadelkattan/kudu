@@ -1,10 +1,10 @@
 //! Turns a [`Script`] into a compact timeline (segments + browser pieces + system events) and
-//! streams it out as [`solo_capture::Signal`]s, one real second at a time, without ever
+//! streams it out as [`kudu_capture::Signal`]s, one real second at a time, without ever
 //! materialising the whole week.
 
 use std::collections::VecDeque;
 
-use solo_capture::{
+use kudu_capture::{
     AfkObs, AppObs, BrowserObs, BucketRef, Heartbeat, Observation, Signal, SystemSignal,
     SystemTransition, WindowObs,
 };
@@ -535,7 +535,7 @@ impl<'a> Iterator for Signals<'a> {
 mod perf_tests {
     use super::*;
     use crate::content::{App, Expect, WindowContent};
-    use solo_capture::BucketKind;
+    use kudu_capture::BucketKind;
 
     fn buckets() -> Buckets {
         Buckets {

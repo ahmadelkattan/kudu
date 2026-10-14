@@ -1,9 +1,9 @@
 //! Printing: the readable (non-`--json`) output of `metrics` and `timeline`.
 
-use solo_core::metrics::Metrics;
-use solo_core::segments::{Segment, State};
-use solo_core::time::{local, TimeZone};
-use solo_core::Ms;
+use kudu_core::metrics::Metrics;
+use kudu_core::segments::{Segment, State};
+use kudu_core::time::{local, TimeZone};
+use kudu_core::Ms;
 use std::collections::BTreeMap;
 
 /// Eight levels, scaled to 60 minutes of active time in the hour.
@@ -114,9 +114,9 @@ pub fn print_timeline(segs: &[Segment], tz: &dyn TimeZone) {
         let hidden = s.state == State::Active
             && s.doc.is_none()
             && s.title.as_deref().is_none_or(str::is_empty)
-            && s.app.as_deref().is_some_and(solo_core::privacy::is_browser);
+            && s.app.as_deref().is_some_and(kudu_core::privacy::is_browser);
         let doc_or_title = if hidden {
-            solo_core::privacy::PAGE_HIDDEN
+            kudu_core::privacy::PAGE_HIDDEN
         } else {
             s.doc.as_deref().or(s.title.as_deref()).unwrap_or("-")
         };

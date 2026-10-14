@@ -1,5 +1,5 @@
 # cargo-deny policy. Run: cargo deny check
-# Licences: MIT, Apache-2.0, BSD, ISC, Zlib or unmodified MPL only (claude/SOLO_BUILD_PLAN.md).
+# Licences: MIT, Apache-2.0, BSD, ISC, Zlib or unmodified MPL only (the build plan, in claude/).
 
 [graph]
 all-features = false

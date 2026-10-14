@@ -1,7 +1,7 @@
 //! The answer key: METRICS.md, implemented independently by rasterising wall time into one
 //! cell per wall second (run-length encoded so memory stays flat), then scanning the cells.
 //!
-//! This module never calls into `solo_capture` or any redaction/normalisation code: every
+//! This module never calls into `kudu_capture` or any redaction/normalisation code: every
 //! app id, doc and domain it uses comes straight from the hand-written `Expect` values in the
 //! persona content tables.
 

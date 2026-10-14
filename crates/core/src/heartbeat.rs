@@ -4,7 +4,7 @@
 
 use crate::model::{Event, EventData};
 use crate::Ms;
-use solo_capture::{BucketKind, BucketRef, SystemTransition};
+use kudu_capture::{BucketKind, BucketRef, SystemTransition};
 use std::collections::HashMap;
 
 pub const DEFAULT_PULSE_MS: Ms = 5_000;
@@ -13,7 +13,7 @@ pub const DEFAULT_JITTER_MS: Ms = 1_000;
 /// same data. Range queries rely on it, and the schema enforces it.
 pub const MAX_EVENT_MS: Ms = 3_600_000;
 /// The watcher name the core uses for markers it records itself (detected clock jumps).
-pub const CORE_WATCHER: &str = "solo-core";
+pub const CORE_WATCHER: &str = "core";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EngineConfig {

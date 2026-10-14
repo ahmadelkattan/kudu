@@ -2,8 +2,8 @@
 //! and whether it is edited or untitled. Pure, so each app's signals are unit-tested here and
 //! recorded in `docs/MACOS_SIGNALS.md`.
 
+use kudu_capture::WindowObs;
 use serde::Serialize;
-use solo_capture::WindowObs;
 
 /// The shallow attributes read from one focused window. `None` means the app doesn't expose it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,7 +109,7 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The title without edited markers: "● main.rs — solo" → "main.rs — solo",
+/// The title without edited markers: "● main.rs — widgets" → "main.rs — widgets",
 /// "Untitled — Edited" → "Untitled".
 fn bare_title<'a>(title: &'a str, strings: &DocStrings) -> &'a str {
     let mut t = title.trim();
@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(
             edited(
                 "com.microsoft.VSCode",
-                &snap("\u{25CF} main.rs \u{2014} solo", None, None),
+                &snap("\u{25CF} main.rs \u{2014} widgets", None, None),
                 &s
             ),
             (true, EditedSignal::TitleDot)
@@ -347,11 +347,11 @@ mod tests {
         assert!(untitled(code, "Untitled-1", false, &s));
         assert!(untitled(
             code,
-            "\u{25CF} Untitled-2 \u{2014} solo",
+            "\u{25CF} Untitled-2 \u{2014} widgets",
             false,
             &s
         ));
-        assert!(!untitled(code, "main.rs \u{2014} solo", false, &s));
+        assert!(!untitled(code, "main.rs \u{2014} widgets", false, &s));
         assert!(untitled("com.microsoft.Word", "Document1", false, &s));
         assert!(untitled("com.microsoft.Excel", "Book2", false, &s));
         assert!(untitled(

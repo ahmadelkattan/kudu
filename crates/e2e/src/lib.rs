@@ -1,14 +1,14 @@
-//! Helpers for the planted end-to-end tests in `tests/`: a `solo daemon` in a scratch store,
+//! Helpers for the planted end-to-end tests in `tests/`: a `kudu daemon` in a scratch store,
 //! app activation, permission checks that never prompt, and scans of the store's bytes.
 //! Every test is `#[ignore]`; `scripts/e2e-macos.sh` runs them on a real Mac.
 #![cfg(target_os = "macos")]
 
-use solo_core::key::Key;
-use solo_core::model::{EventData, StoredEvent};
-use solo_core::store::Store;
-use solo_daemon::client::Client;
-use solo_daemon::paths::Paths;
-use solo_daemon::proto::{ProbeEvent, Request, StatusReport};
+use kudu_core::key::Key;
+use kudu_core::model::{EventData, StoredEvent};
+use kudu_core::store::Store;
+use kudu_daemon::client::Client;
+use kudu_daemon::paths::Paths;
+use kudu_daemon::proto::{ProbeEvent, Request, StatusReport};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -21,19 +21,22 @@ pub fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// The `solo` binary under test: `$SOLO_E2E_BIN`, else the workspace's debug build.
-pub fn solo_bin() -> PathBuf {
-    if let Some(p) = std::env::var_os("SOLO_E2E_BIN") {
+/// The binary under test: `$KUDU_E2E_BIN`, else the workspace's debug build.
+pub fn kudu_bin() -> PathBuf {
+    if let Some(p) = std::env::var_os(kudu_brand::env_var("E2E_BIN")) {
         return PathBuf::from(p);
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for profile in ["debug", "release"] {
-        let p = root.join("target").join(profile).join("solo");
+        let p = root.join("target").join(profile).join(kudu_brand::BIN);
         if p.exists() {
             return p;
         }
     }
-    panic!("build solo first (cargo build -p solo-cli) or set SOLO_E2E_BIN");
+    panic!(
+        "build the binary first (cargo build -p kudu-cli) or set {}",
+        kudu_brand::env_var("E2E_BIN")
+    );
 }
 
 /// A short scratch directory under /tmp (socket paths are limited to 103 bytes), removed on
@@ -43,7 +46,8 @@ pub struct Scratch(pub PathBuf);
 impl Scratch {
     pub fn new(tag: &str) -> Scratch {
         let dir = PathBuf::from(format!(
-            "/tmp/solo-e2e-{tag}-{}-{}",
+            "/tmp/{}-e2e-{tag}-{}-{}",
+            kudu_brand::BIN,
             std::process::id(),
             now_ms() % 100_000
         ));
@@ -51,7 +55,7 @@ impl Scratch {
         Scratch(dir)
     }
     pub fn db(&self) -> PathBuf {
-        self.0.join("data").join("solo.db")
+        self.0.join("data").join(kudu_brand::DB_FILE)
     }
     pub fn key_file(&self) -> PathBuf {
         self.0.join("dev.key")
@@ -71,7 +75,7 @@ impl Drop for Scratch {
     }
 }
 
-/// `solo daemon` as a child of the test, on a scratch store with a dev key (never the Keychain).
+/// `kudu daemon` as a child of the test, on a scratch store with a dev key (never the Keychain).
 /// Its Accessibility and Automation rights are those of the app the tests run in (Terminal).
 pub struct TestDaemon {
     pub child: Child,
@@ -80,8 +84,8 @@ pub struct TestDaemon {
 
 impl TestDaemon {
     pub fn start(s: &Scratch) -> TestDaemon {
-        let log = std::fs::File::create(s.0.join("daemon.log")).unwrap();
-        let child = Command::new(solo_bin())
+        let log = std::fs::File::create(s.0.join(kudu_brand::LOG_FILE)).unwrap();
+        let child = Command::new(kudu_bin())
             .arg("--db")
             .arg(s.db())
             .arg("--dev-key-file")
@@ -91,7 +95,7 @@ impl TestDaemon {
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
-            .expect("spawn solo daemon");
+            .expect("spawn the daemon");
         let d = TestDaemon {
             child,
             paths: s.paths(),
@@ -220,11 +224,11 @@ pub fn stored_events(s: &Scratch) -> Vec<StoredEvent> {
 
 /// The decrypted pages and WAL (free space included) and the raw bytes of the store.
 pub fn every_byte(s: &Scratch) -> Vec<(&'static str, Vec<u8>)> {
-    solo_testkit::every_byte(&s.db(), &s.key())
+    kudu_testkit::every_byte(&s.db(), &s.key())
 }
 
 pub fn contains(hay: &[u8], needle: &str) -> bool {
-    solo_testkit::contains(hay, needle)
+    kudu_testkit::contains(hay, needle)
 }
 
 pub mod mac {

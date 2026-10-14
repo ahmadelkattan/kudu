@@ -1,8 +1,8 @@
 //! What the store holds: buckets and events. See `docs/EVENTS.md`.
 
 use crate::Ms;
+use kudu_capture::BucketKind;
 use serde::{Deserialize, Serialize};
-use solo_capture::BucketKind;
 
 /// The data of one stored event, after privacy rules. Two heartbeats merge only when their data
 /// is equal.

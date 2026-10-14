@@ -1,7 +1,7 @@
 //! Committed answer keys: `crates/fixtures/keys/<slug>.json` must match the key generated for
-//! `DEFAULT_SEED`. Set `SOLO_REGEN_KEYS=1` to rewrite them instead of comparing.
+//! `DEFAULT_SEED`. Set `KUDU_REGEN_KEYS=1` to rewrite them instead of comparing.
 
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 
 fn key_path(slug: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -11,7 +11,7 @@ fn key_path(slug: &str) -> std::path::PathBuf {
 
 #[test]
 fn committed_keys_match() {
-    let regen = std::env::var("SOLO_REGEN_KEYS")
+    let regen = std::env::var(kudu_brand::env_var("REGEN_KEYS"))
         .map(|v| v == "1")
         .unwrap_or(false);
     for persona in PersonaId::ALL {
@@ -24,10 +24,11 @@ fn committed_keys_match() {
         }
         let committed = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
-                "missing committed key {path:?}: {e}. Run with SOLO_REGEN_KEYS=1 to generate it."
+                "missing committed key {path:?}: {e}. Run with {}=1 to generate it.",
+                kudu_brand::env_var("REGEN_KEYS")
             )
         });
-        let committed_key: solo_fixtures::AnswerKey = serde_json::from_str(&committed).unwrap();
+        let committed_key: kudu_fixtures::AnswerKey = serde_json::from_str(&committed).unwrap();
         assert_eq!(
             committed_key,
             w.key,

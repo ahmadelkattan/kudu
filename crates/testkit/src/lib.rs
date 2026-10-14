@@ -4,8 +4,8 @@
 //! ones; the raw scan proves nothing readable leaks without the key.
 
 use aes::cipher::{BlockCipherDecrypt, KeyInit};
-use solo_core::key::Key;
-use solo_core::store::database_files;
+use kudu_core::key::Key;
+use kudu_core::store::database_files;
 use std::path::Path;
 
 pub const PAGE: usize = 4096;

@@ -1,7 +1,7 @@
 //! Determinism: the same (persona, seed) must produce identical keys and identical signal
 //! streams on every run.
 
-use solo_fixtures::{week, PersonaId, DEFAULT_SEED};
+use kudu_fixtures::{week, PersonaId, DEFAULT_SEED};
 
 #[test]
 fn same_seed_same_key_and_signals() {

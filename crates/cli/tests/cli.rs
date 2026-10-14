@@ -1,16 +1,16 @@
-//! End-to-end tests of the `solo` binary: each spawns the real binary against a temp
+//! End-to-end tests of the `kudu` binary: each spawns the real binary against a temp
 //! database and a dev key file, never the OS key store.
 
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_solo"))
+    Command::new(env!("CARGO_BIN_EXE_kudu"))
         .args(args)
-        .env("SOLO_DB", dir.join("solo.db"))
-        .env("SOLO_DEV_KEY_FILE", dir.join("dev.key"))
+        .env(kudu_brand::ENV_DB, dir.join(kudu_brand::DB_FILE))
+        .env(kudu_brand::ENV_DEV_KEY_FILE, dir.join("dev.key"))
         .output()
-        .expect("run the solo binary")
+        .expect("run the binary")
 }
 
 fn stdout(out: &Output) -> String {
@@ -48,7 +48,7 @@ fn export_json_has_the_right_format_and_no_planted_secrets() {
 
     let contents = std::fs::read_to_string(&out_path).unwrap();
     assert!(
-        contents.contains("\"format\":\"solo-export\""),
+        contents.contains(&format!("\"format\":\"{}\"", kudu_brand::EXPORT_FORMAT)),
         "{contents}"
     );
     // Every planted secret in every persona fixture is prefixed "PLANTED"; none of them
@@ -63,7 +63,7 @@ fn wipe_requires_yes_and_removes_the_database_and_key() {
         .status
         .success());
 
-    let db = dir.path().join("solo.db");
+    let db = dir.path().join(kudu_brand::DB_FILE);
     let key_file = dir.path().join("dev.key");
     assert!(db.exists());
     assert!(key_file.exists());
@@ -100,12 +100,12 @@ fn delete_a_persona_day_then_metrics_shows_zero_active_time() {
         .status
         .success());
 
-    let w = solo_fixtures::week(
-        solo_fixtures::PersonaId::Employee,
-        solo_fixtures::DEFAULT_SEED,
+    let w = kudu_fixtures::week(
+        kudu_fixtures::PersonaId::Employee,
+        kudu_fixtures::DEFAULT_SEED,
     );
-    let tz = solo_core::time::FixedOffset::minutes(w.settings.tz_offset_min);
-    let day = solo_core::time::local(&tz, w.from_ms).date;
+    let tz = kudu_core::time::FixedOffset::minutes(w.settings.tz_offset_min);
+    let day = kudu_core::time::local(&tz, w.from_ms).date;
     let next = day.succ();
 
     let out = run(
@@ -127,4 +127,85 @@ fn delete_a_persona_day_then_metrics_shows_zero_active_time() {
     assert!(out.status.success(), "{}", stderr(&out));
     let v: serde_json::Value = serde_json::from_str(&stdout(&out)).expect("valid json");
     assert_eq!(v["active_ms"], 0, "{v}");
+}
+
+#[test]
+fn brand_prints_every_name_for_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), &["brand", "--shell"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    let n = kudu_brand::ACTIVE;
+    for (var, value) in [
+        ("BIN", kudu_brand::BIN),
+        ("DISPLAY_NAME", n.display_name),
+        ("APP_BUNDLE", n.app_bundle),
+        ("BUNDLE_ID", n.bundle_id),
+        ("LAUNCHD_LABEL", n.launchd_label()),
+        ("SIGNING_IDENTITY", n.signing_identity),
+        ("ENV_PREFIX", kudu_brand::ENV_PREFIX),
+        ("SOCKET_FILE", kudu_brand::SOCKET_FILE),
+    ] {
+        let line = format!("BRAND_{var}='{value}'");
+        assert!(text.lines().any(|l| l == line), "{line} in:\n{text}");
+    }
+    // A shell reads the values back exactly, spaces included.
+    #[cfg(unix)]
+    {
+        let script = "eval \"$(\"$0\" brand --shell)\"; printf '%s|%s' \"$BRAND_APP_BUNDLE\" \"$BRAND_SOCKET\"";
+        let out = Command::new("/bin/sh")
+            .args(["-c", script, env!("CARGO_BIN_EXE_kudu")])
+            .output()
+            .unwrap();
+        let socket = kudu_daemon::paths::default_db()
+            .unwrap()
+            .with_file_name(kudu_brand::SOCKET_FILE);
+        assert_eq!(
+            stdout(&out),
+            format!("{}|{}", n.app_bundle, socket.display()),
+            "{}",
+            stderr(&out)
+        );
+    }
+    let out = run(dir.path(), &["brand", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["BUNDLE_ID"], n.bundle_id);
+    assert_eq!(json["BIN"], kudu_brand::BIN);
+}
+
+/// `kudu status` names what is left of the dev install made before the rename, and says
+/// nothing of it when nothing is left. It never reads the Keychain.
+#[cfg(target_os = "macos")]
+#[test]
+fn status_names_the_old_install() {
+    use kudu_daemon::migrate::Layout;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let status = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_kudu"))
+            .arg("status")
+            .env("HOME", &home)
+            .env(kudu_brand::ENV_DB, dir.path().join(kudu_brand::DB_FILE))
+            .env(kudu_brand::ENV_DEV_KEY_FILE, dir.path().join("dev.key"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        stdout(&out)
+    };
+    let text = status();
+    assert!(!text.contains(kudu_brand::LEGACY_DISPLAY_NAME), "{text}");
+
+    let l = Layout::macos(&home, &kudu_brand::ACTIVE);
+    std::fs::create_dir_all(l.old_plist.parent().unwrap()).unwrap();
+    std::fs::write(&l.old_plist, "<plist/>").unwrap();
+    std::fs::create_dir_all(&l.old_app).unwrap();
+    let text = status();
+    for part in [
+        kudu_brand::LEGACY_DISPLAY_NAME.to_string(),
+        kudu_brand::LEGACY_LABEL.to_string(),
+        l.old_app.display().to_string(),
+    ] {
+        assert!(text.contains(&part), "{part} in:\n{text}");
+    }
 }

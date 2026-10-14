@@ -1,18 +1,18 @@
 //! Replay to the key: each persona week, fed signal by signal through the recorder into an
 //! encrypted store, must reproduce its answer key exactly. The keys are computed by
-//! `solo-fixtures` from its own ground-truth script, one cell per second, in a crate that does
+//! `kudu-fixtures` from its own ground-truth script, one cell per second, in a crate that does
 //! not depend on this one. The same replay then checks that every planted secret stayed out.
 
 mod common;
 
 use common::*;
-use solo_capture::Ms;
-use solo_core::key::Key;
-use solo_core::metrics::{self, FocusBlock, Metrics, MetricsConfig};
-use solo_core::recorder::Recorder;
-use solo_core::store::Store;
-use solo_core::time::{FixedOffset, WorkingHours, DAY_MS};
-use solo_fixtures::{week, AnswerKey, FocusBlockKey, PersonaId, Week, DEFAULT_SEED};
+use kudu_capture::Ms;
+use kudu_core::key::Key;
+use kudu_core::metrics::{self, FocusBlock, Metrics, MetricsConfig};
+use kudu_core::recorder::Recorder;
+use kudu_core::store::Store;
+use kudu_core::time::{FixedOffset, WorkingHours, DAY_MS};
+use kudu_fixtures::{week, AnswerKey, FocusBlockKey, PersonaId, Week, DEFAULT_SEED};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -155,7 +155,7 @@ fn replay(persona: PersonaId) {
     // Each day on its own range reproduces the per-day key too (clipping at range edges).
     for (i, (date, want)) in w.key.active_by_day.iter().enumerate() {
         let from =
-            solo_core::time::local_midnight(&tz, solo_core::time::Date::parse(date).unwrap());
+            kudu_core::time::local_midnight(&tz, kudu_core::time::Date::parse(date).unwrap());
         let day = metrics::compute(&store, &w.host, from, from + DAY_MS, &cfg, &tz).unwrap();
         assert_eq!(day.active_ms, *want, "{} day {i} ({date})", persona.slug());
     }

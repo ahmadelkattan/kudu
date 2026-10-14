@@ -1,12 +1,12 @@
 #!/bin/bash
-# The daemon's budget under a realistic workload, measured from outside (solo-budget --pid):
+# The daemon's budget under a realistic workload, measured from outside (kudu-budget --pid):
 # CPU (average and p95, % of one core), memory, wakeups per second and SQLite page writes.
 #
 #     scripts/budget-macos.sh [MINUTES (60)] [IDLE_MINUTES (15)]
 #
-# Measures the daemon of the login item `app.solo.dev` (scripts/install-macos.sh), or
-# SOLO_BUDGET_PID with SOLO_BUDGET_SOCKET. Writes OUT (default target/budget-<time>/):
-# daemon.json and daemon.txt from solo-budget, workload.log, and the day's status and metrics.
+# Measures the daemon of the login item installed by scripts/install-macos.sh, or
+# KUDU_BUDGET_PID with KUDU_BUDGET_SOCKET. Writes OUT (default target/budget-<time>/):
+# daemon.json and daemon.txt from kudu-budget, workload.log, and the day's status and metrics.
 #
 # Workload: an app switch every 4–8 s (about 6 s) across six apps (TextEdit, Finder, Preview,
 # Notes, Safari, and a separate Chrome instance on a local page, closed afterwards) for
@@ -18,21 +18,25 @@
 # no typing (the report says which).
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/brand.sh
 MINUTES="${1:-60}"
 IDLE_MINUTES="${2:-15}"
-LABEL="${SOLO_BUDGET_LABEL:-app.solo.dev}"
-OUT="${SOLO_BUDGET_OUT:-target/budget-$(date +%Y%m%d-%H%M)}"
+
+cargo build --release -q -p kudu-cli -p kudu-budget || exit 1
+brand_load target/release/kudu || exit 1
+LABEL=$(brand_env BUDGET_LABEL "$BRAND_LAUNCHD_LABEL")
+OUT=$(brand_env BUDGET_OUT "target/budget-$(date +%Y%m%d-%H%M)")
 mkdir -p "$OUT"
 LOG="$OUT/workload.log"
 say() { echo "$(date +%T) $*" | tee -a "$LOG"; }
 
-PID="${SOLO_BUDGET_PID:-$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')}"
-SOCK="${SOLO_BUDGET_SOCKET:-$HOME/Library/Application Support/solo/solo.sock}"
+PID=$(brand_env BUDGET_PID)
+[ -z "$PID" ] && PID=$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+SOCK=$(brand_env BUDGET_SOCKET "$BRAND_SOCKET")
 if [ -z "$PID" ]; then
-    echo "no daemon: install it (scripts/install-macos.sh) or set SOLO_BUDGET_PID" >&2
+    echo "no daemon: install it (scripts/install-macos.sh) or set ${BRAND_ENV_PREFIX}BUDGET_PID" >&2
     exit 2
 fi
-cargo build --release -q -p solo-budget || exit 1
 
 hid_idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'; }
 activate() {
@@ -44,9 +48,9 @@ activate_pid() {
 front_app() { lsappinfo info -only bundleid "$(lsappinfo front)" | sed 's/.*="\(.*\)"/\1/'; }
 
 # The page the browser stays on, in its own Chrome instance (the user's Chrome is untouched).
-SCRATCH=$(mktemp -d /tmp/solo-budget-chrome.XXXX)
+SCRATCH=$(mktemp -d "/tmp/${BRAND_BIN}-budget-chrome.XXXX")
 cat > "$SCRATCH/page.html" <<'HTML'
-<!doctype html><title>solo budget page</title><h1>A page left open</h1>
+<!doctype html><title>budget page</title><h1>A page left open</h1>
 HTML
 START_FRONT=$(front_app)
 CHROME_PID=""
@@ -68,7 +72,7 @@ trap cleanup EXIT
 
 say "daemon pid $PID, socket $SOCK; $MINUTES min, the last $IDLE_MINUTES without switching"
 say "test Chrome pid ${CHROME_PID:-none}; HID idle $(hid_idle) s; frontmost $START_FRONT"
-target/release/solo-budget --pid "$PID" --duration $((MINUTES * 60)) --socket "$SOCK" \
+target/release/kudu-budget --pid "$PID" --duration $((MINUTES * 60)) --socket "$SOCK" \
     --label "$MINUTES-minute workload, last $IDLE_MINUTES minutes without switching" \
     --json "$OUT/daemon.json" >"$OUT/daemon.txt" 2>&1 &
 BUDGET=$!
@@ -99,6 +103,6 @@ say "switching done: $switches switches, paused $paused s for someone at the Mac
 say "HID idle at the start of the quiet phase: $(hid_idle) s"
 wait $BUDGET
 status=$?
-say "solo-budget exit $status"
+say "kudu-budget exit $status"
 cat "$OUT/daemon.txt" | tee -a "$LOG"
 exit $status

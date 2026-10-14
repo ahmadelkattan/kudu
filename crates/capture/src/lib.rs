@@ -6,7 +6,7 @@
 //! watcher may report a password manager's window title and the core guarantees it never
 //! lands. Watchers should still avoid reading what they don't need.
 //!
-//! This crate deliberately has no heavy dependencies and does not depend on `solo-core`:
+//! This crate deliberately has no heavy dependencies and does not depend on `kudu-core`:
 //! the fixture generator builds on it alone, so the answer keys cannot reach the core's
 //! metric code.
 
@@ -64,7 +64,7 @@ impl BucketKind {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct BucketRef {
     pub kind: BucketKind,
-    /// The watcher's stable name, e.g. `solo-mac-window` or `solo-ext-chrome`.
+    /// The watcher's stable name, e.g. `mac-window` or `ext-chrome`.
     pub watcher: String,
     /// The host the watcher runs on.
     pub host: String,

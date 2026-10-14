@@ -1,9 +1,9 @@
-//! Helpers shared by the integration tests: the page decryptor and scans (from `solo-testkit`)
+//! Helpers shared by the integration tests: the page decryptor and scans (from `kudu-testkit`)
 //! and small signal builders.
 #![allow(dead_code)]
 
-use solo_capture::*;
-pub use solo_testkit::*;
+use kudu_capture::*;
+pub use kudu_testkit::*;
 
 pub const HOST: &str = "test-host";
 

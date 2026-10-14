@@ -441,6 +441,137 @@ dependencies = [
 ]
 
 [[package]]
+name = "kudu-brand"
+version = "0.1.0"
+
+[[package]]
+name = "kudu-budget"
+version = "0.1.0"
+dependencies = [
+ "kudu-capture",
+ "kudu-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "kudu-capture"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "kudu-capture-macos"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "kudu-brand",
+ "kudu-capture",
+ "kudu-core",
+ "kudu-testkit",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-io-kit",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "kudu-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "kudu-brand",
+ "kudu-capture",
+ "kudu-core",
+ "kudu-daemon",
+ "kudu-fixtures",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "kudu-core"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "getrandom",
+ "keyring-core",
+ "kudu-brand",
+ "kudu-capture",
+ "kudu-fixtures",
+ "kudu-testkit",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "windows-native-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "kudu-daemon"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "kudu-brand",
+ "kudu-capture",
+ "kudu-capture-macos",
+ "kudu-core",
+ "kudu-testkit",
+ "libc",
+ "objc2-core-foundation",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "kudu-e2e"
+version = "0.1.0"
+dependencies = [
+ "kudu-brand",
+ "kudu-core",
+ "kudu-daemon",
+ "kudu-testkit",
+ "libc",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-foundation",
+ "serde_json",
+]
+
+[[package]]
+name = "kudu-fixtures"
+version = "0.1.0"
+dependencies = [
+ "kudu-brand",
+ "kudu-capture",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kudu-testkit"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "kudu-core",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -842,127 +973,6 @@ name = "smallvec"
 version = "1.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b"
-
-[[package]]
-name = "solo-budget"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "solo-capture",
- "solo-core",
- "sysinfo",
-]
-
-[[package]]
-name = "solo-capture"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "solo-capture-macos"
-version = "0.1.0"
-dependencies = [
- "block2",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-application-services",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-io-kit",
- "serde",
- "serde_json",
- "solo-capture",
- "solo-core",
- "solo-testkit",
- "tempfile",
-]
-
-[[package]]
-name = "solo-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "serde_json",
- "solo-capture",
- "solo-core",
- "solo-daemon",
- "solo-fixtures",
- "tempfile",
-]
-
-[[package]]
-name = "solo-core"
-version = "0.1.0"
-dependencies = [
- "apple-native-keyring-store",
- "getrandom",
- "keyring-core",
- "rusqlite",
- "serde",
- "serde_json",
- "solo-capture",
- "solo-fixtures",
- "solo-testkit",
- "tempfile",
- "thiserror",
- "windows-native-keyring-store",
- "zeroize",
-]
-
-[[package]]
-name = "solo-daemon"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "libc",
- "objc2-core-foundation",
- "serde",
- "serde_json",
- "solo-capture",
- "solo-capture-macos",
- "solo-core",
- "solo-testkit",
- "tempfile",
-]
-
-[[package]]
-name = "solo-e2e"
-version = "0.1.0"
-dependencies = [
- "libc",
- "objc2-app-kit",
- "objc2-application-services",
- "objc2-foundation",
- "serde_json",
- "solo-core",
- "solo-daemon",
- "solo-testkit",
-]
-
-[[package]]
-name = "solo-fixtures"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "solo-capture",
-]
-
-[[package]]
-name = "solo-testkit"
-version = "0.1.0"
-dependencies = [
- "aes",
- "solo-core",
-]
 
 [[package]]
 name = "sqlite-wasm-rs"

@@ -3,12 +3,12 @@
 
 use crate::assertions::{self, Assertion};
 use crate::core::{AppInfo, Now};
+use kudu_capture::Ms;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
-use solo_capture::Ms;
 
 extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *mut NSDictionary<NSString, AnyObject>;

@@ -39,7 +39,7 @@ mod tests {
     #[test]
     fn only_one_holder_at_a_time() {
         let t = tempfile::tempdir().unwrap();
-        let p = t.path().join("daemon.lock");
+        let p = t.path().join(kudu_brand::LOCK_FILE);
         let a = try_lock(&p).unwrap();
         assert!(a.is_some());
         assert!(

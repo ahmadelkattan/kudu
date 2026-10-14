@@ -2,10 +2,10 @@
 //! [`Response`] line, except `probe`, which streams [`ProbeEvent`] lines until the client hangs
 //! up. Everything that crosses the socket has been through the core's privacy rules.
 
+use kudu_core::model::EventData;
+use kudu_core::recorder::PauseState;
+use kudu_core::Ms;
 use serde::{Deserialize, Serialize};
-use solo_core::model::EventData;
-use solo_core::recorder::PauseState;
-use solo_core::Ms;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -98,7 +98,7 @@ impl Response {
     }
 }
 
-/// One recorded change, as `solo probe` shows it: the data as stored, never the raw observation.
+/// One recorded change, as `probe` shows it: the data as stored, never the raw observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeEvent {
     pub ts: Ms,
@@ -122,7 +122,7 @@ pub struct SettingsReport {
     pub paused: Option<PauseState>,
 }
 
-/// `solo status` with the daemon running. No captured data beyond the frontmost app's id.
+/// `status` with the daemon running. No captured data beyond the frontmost app's id.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatusReport {
     pub pid: u32,

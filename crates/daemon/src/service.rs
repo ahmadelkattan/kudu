@@ -8,16 +8,17 @@
 use crate::paths::Paths;
 use crate::proto::{ProbeEvent, Request, Response, SettingsReport, StatusReport};
 use crate::zone::LocalZone;
-use solo_capture::{BucketKind, Signal, Sink, SystemTransition};
-use solo_core::heartbeat::Outcome;
-use solo_core::key::KeyProvider;
-use solo_core::metrics::{self, MetricsConfig};
-use solo_core::model::EventData;
-use solo_core::privacy::{Policy, PAGE_HIDDEN};
-use solo_core::recorder::{self, Recorder};
-use solo_core::store::Store;
-use solo_core::time::DAY_MS;
-use solo_core::Ms;
+use kudu_brand::BIN;
+use kudu_capture::{BucketKind, Signal, Sink, SystemTransition};
+use kudu_core::heartbeat::Outcome;
+use kudu_core::key::KeyProvider;
+use kudu_core::metrics::{self, MetricsConfig};
+use kudu_core::model::EventData;
+use kudu_core::privacy::{Policy, PAGE_HIDDEN};
+use kudu_core::recorder::{self, Recorder};
+use kudu_core::store::Store;
+use kudu_core::time::DAY_MS;
+use kudu_core::Ms;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
@@ -162,7 +163,7 @@ impl Service {
         match opened {
             Ok(rec) => {
                 if self.store_error.take().is_some() {
-                    eprintln!("solo daemon: the store is open now; recording");
+                    eprintln!("{BIN} daemon: the store is open now; recording");
                 }
                 self.rec = Some(rec);
                 self.mirror_policy();
@@ -171,7 +172,7 @@ impl Service {
             Err(e) => {
                 let msg = e.to_string();
                 if self.store_error.as_deref() != Some(msg.as_str()) {
-                    eprintln!("solo daemon: cannot open the store, nothing is recorded: {msg}");
+                    eprintln!("{BIN} daemon: cannot open the store, nothing is recorded: {msg}");
                 }
                 self.store_error = Some(msg);
             }
@@ -182,7 +183,7 @@ impl Service {
         let Some(rec) = self.rec.as_mut() else { return };
         match rec.apply_retention(now) {
             Ok(_) => self.last_retention = Some(now),
-            Err(e) => eprintln!("solo daemon: retention failed: {e}"),
+            Err(e) => eprintln!("{BIN} daemon: retention failed: {e}"),
         }
     }
 
@@ -192,14 +193,14 @@ impl Service {
         match rec.flush() {
             Ok(_) => self.last_flush_wall = Some(now),
             // The batch stays queued; the next flush retries it.
-            Err(e) => eprintln!("solo daemon: flush failed (kept in memory): {e}"),
+            Err(e) => eprintln!("{BIN} daemon: flush failed (kept in memory): {e}"),
         }
     }
 
     /// Runs on its own thread until `Quit` or until every sender is gone.
     pub fn spawn(self, rx: Receiver<Msg>) -> JoinHandle<()> {
         std::thread::Builder::new()
-            .name("solo-recorder".into())
+            .name("recorder".into())
             .spawn(move || self.run(rx))
             .expect("spawn the recorder thread")
     }
@@ -229,7 +230,7 @@ impl Service {
                 self.flush(now_ms());
                 if let Some(rec) = self.rec.take() {
                     if let Err(e) = rec.into_store() {
-                        eprintln!("solo daemon: final flush failed: {e}");
+                        eprintln!("{BIN} daemon: final flush failed: {e}");
                     }
                 }
                 return Some(done);
@@ -247,7 +248,7 @@ impl Service {
         }
         if let Some(rec) = self.rec.as_mut() {
             if let Err(e) = rec.tick(now) {
-                eprintln!("solo daemon: tick failed: {e}");
+                eprintln!("{BIN} daemon: tick failed: {e}");
             }
         }
         if now - self.last_flush >= self.cfg.flush_every_ms {
@@ -277,11 +278,11 @@ impl Service {
                     }
                     self.probe_heartbeat(hb.bucket.kind, hb.ts, outcome, data);
                 }
-                Err(e) => eprintln!("solo daemon: heartbeat refused: {e}"),
+                Err(e) => eprintln!("{BIN} daemon: heartbeat refused: {e}"),
             },
             Signal::System(sys) => {
                 if let Err(e) = rec.system(sys) {
-                    eprintln!("solo daemon: system signal refused: {e}");
+                    eprintln!("{BIN} daemon: system signal refused: {e}");
                 }
                 let (name, flush_now) = match sys.transition {
                     SystemTransition::Lock => ("lock", true),
@@ -367,7 +368,7 @@ impl Service {
             ));
         };
         let host = self.cfg.host.clone();
-        let result: solo_core::Result<serde_json::Value> = (|| {
+        let result: kudu_core::Result<serde_json::Value> = (|| {
             Ok(match req {
                 Request::Status | Request::Wipe | Request::Probe { .. } => unreachable!(),
                 Request::Pause { minutes } => {
@@ -401,7 +402,7 @@ impl Service {
                         &cfg,
                         &LocalZone,
                     )?;
-                    serde_json::to_value(m).map_err(|e| solo_core::Error::Invalid(e.to_string()))?
+                    serde_json::to_value(m).map_err(|e| kudu_core::Error::Invalid(e.to_string()))?
                 }
                 Request::Timeline {
                     from_ms,
@@ -415,13 +416,13 @@ impl Service {
                         to_ms,
                     )?;
                     serde_json::to_value(segs)
-                        .map_err(|e| solo_core::Error::Invalid(e.to_string()))?
+                        .map_err(|e| kudu_core::Error::Invalid(e.to_string()))?
                 }
                 Request::Export => {
                     let mut buf = Vec::new();
                     rec.store().export_json(&mut buf)?;
                     serde_json::from_slice(&buf)
-                        .map_err(|e| solo_core::Error::Invalid(e.to_string()))?
+                        .map_err(|e| kudu_core::Error::Invalid(e.to_string()))?
                 }
                 Request::Exclude { apps, domains } => {
                     rec.set_user_exclusions(&apps, &domains, now)?;
@@ -438,7 +439,7 @@ impl Service {
                     None => serde_json::json!({ "retention": null }),
                 },
                 Request::Settings => serde_json::to_value(settings(rec)?)
-                    .map_err(|e| solo_core::Error::Invalid(e.to_string()))?,
+                    .map_err(|e| kudu_core::Error::Invalid(e.to_string()))?,
             })
         })();
         self.mirror_policy();
@@ -453,7 +454,7 @@ impl Service {
             Some(rec) => rec
                 .into_store()
                 .and_then(|store| store.wipe(self.cfg.keys.as_ref())),
-            None => solo_core::store::wipe(&self.cfg.paths.db, self.cfg.keys.as_ref()),
+            None => kudu_core::store::wipe(&self.cfg.paths.db, self.cfg.keys.as_ref()),
         };
         if let Err(e) = removed {
             self.try_open(now);
@@ -520,7 +521,7 @@ impl Service {
     }
 }
 
-fn settings(rec: &Recorder) -> solo_core::Result<SettingsReport> {
+fn settings(rec: &Recorder) -> kudu_core::Result<SettingsReport> {
     let store = rec.store();
     Ok(SettingsReport {
         excluded_apps: store
@@ -547,7 +548,7 @@ pub fn describe(d: &EventData) -> String {
             ..
         } => {
             let mut s =
-                if title.is_empty() && doc.is_none() && solo_core::privacy::is_browser(app_id) {
+                if title.is_empty() && doc.is_none() && kudu_core::privacy::is_browser(app_id) {
                     format!("{app_id} \u{2014} {PAGE_HIDDEN}")
                 } else {
                     format!("{title:?}")
@@ -580,12 +581,12 @@ pub fn channel() -> (Sender<Msg>, Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solo_capture::{AppObs, BucketRef, Heartbeat, Observation, SystemSignal};
-    use solo_core::key::MemoryKeyProvider;
+    use kudu_capture::{AppObs, BucketRef, Heartbeat, Observation, SystemSignal};
+    use kudu_core::key::MemoryKeyProvider;
 
     fn service(dir: &std::path::Path) -> Service {
         Service::open(ServiceConfig {
-            paths: Paths::for_db(&dir.join("solo.db")),
+            paths: Paths::for_db(&dir.join(kudu_brand::DB_FILE)),
             keys: Box::new(MemoryKeyProvider::new()),
             host: "h".into(),
             flush_every_ms: FLUSH_EVERY_MS,

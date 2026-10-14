@@ -1,0 +1,11 @@
+[package]
+name = "kudu-brand"
+description = "Every name the product leaves on a machine or shows a person, dev and release, in one place. No dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Deliberately no dependencies: every crate imports this one.
+[dependencies]
