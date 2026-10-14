@@ -1,6 +1,22 @@
 # Kudu (codename solo): build plan, v1 to closed alpha
 
 ## Status
+- **I3 is done on `win/i3` (15 Oct; not merged).**
+  - `crates/watcher` is shared with the Mac. `crates/capture-windows`: foreground app with no injection or
+    hooks, captions, Office documents through COM, idle, lock, sleep.
+  - Named pipe (you and SYSTEM only), key in Credential Manager, a supervised per-user login item.
+  - 161 tests pass and 56/56 Windows mutations are caught; clippy, fmt and `cargo deny` are clean.
+  - Crash recovery took about 1.5 s with 3.8 s lost. All 12 Office document states were read correctly.
+  - Budget, idle hour: 0.016% of one core, 13.6 MB working set, 3.3 context switches a second.
+  - **Gaps:**
+    - UI tests 1–5 were skipped because the OLED-care screen saver held the screen.
+    - The budget hour had no workload.
+    - Kudu was wiped at the end.
+    - The CI change is a patch (`docs/sessions/session_I3_ci_workflow.patch`), because the token lacks the
+      workflow scope.
+  - **Next:**
+    - **M1 on the Mac:** apply the patch, run the macOS tests and the mutation check, merge `win/i3`.
+    - **I3b on the laptop:** `claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`.
 - **R1 is done (14 Oct).**
   - Every name now comes from `crates/brand`. Two repo-wide scans keep it that way.
   - `kudu install` migrates an old Solo Dev install safely; a failure at each of its 14 steps was
@@ -68,7 +84,7 @@ It needs one OS permission (Accessibility on Mac; none on Windows) and no screen
   - After 30 Oct this Mac stays the **worst-case test machine** for the budget.
 - **From 30 Oct:** the new MacBook Pro. It adds Apple's built-in model as an optional provider (I5b) and the
   newest macOS permission screens.
-- **A real Windows laptop (x64) from I3.** It's in another place, with someone else.
+- **A real Windows laptop (x64) from I3.** It's Ahmad's father's, in another city, and he's fine with Kudu running on it.
   - Windows 11 Home 26H2 (build 26300), Intel Core Ultra 9 285H (it has an NPU), 31 GB, Office installed
     (Word, Excel, PowerPoint). Set up on 14 Oct.
   - It's a fast machine, so its budget numbers flatter us. The worst case on Windows still needs an older PC
@@ -130,11 +146,15 @@ shared code.
   - Mac sessions don't push; Ahmad pushes.
   - Sessions on the remote Windows laptop push only to a `win/<session>` branch, never to `main`. Ahmad
     merges.
-- **Someone else's laptop:**
-  - Windows sessions never open, change or close the owner's files or apps. They use their own temp files.
+- **The Windows laptop (Ahmad's father's):**
+  - Sessions never change, move or close his files or windows. They use their own temp files and
+    temp browser profiles.
   - UI tests start only when the laptop is idle.
-  - At the end, the session uninstalls the agent and wipes its data, unless the owner has agreed to keep it
-    running.
+  - Kudu Dev stays installed and running there after each session; his normal use is the Windows real-day
+    data.
+  - Committed files never contain his window titles or file names.
+  - **One session at a time:** the Desktop shortcut runs `claude remote-control --capacity 1`, so a
+    second session can't start until the first has ended.
 - **No secrets in source.** Out-of-scope work is noted for later, not started.
 - **xhigh effort by default.** Sessions marked **max** say why.
 
@@ -148,7 +168,8 @@ shared code.
 | ✅ I2 | **Mac capture and the daemon** (done 13 Oct, `docs/sessions/session_I2_mac_capture.md`; the TextEdit/Preview e2e tests and the Accessibility share of the budget wait for the grant) | `crates/capture-macos`: frontmost app, focused window title, document path, edited/untitled flags (Accessibility, observers first), idle at 5 min (not during calls/video), lock, sleep, clock jumps; the daemon with a 5 s flush, a socket for the CLI, login item through a LaunchAgent, a dev app signed with a stable self-signed identity; probe; **browsers fail closed** (app time only, "page hidden") until I4; `docs/MACOS_SIGNALS.md`; budget with wakeups per second; a check that other apps aren't made heavier; planted e2e scripts. Part 0 fixed I1's Windows CI step | daemon under 0.5% of one core, 30 MB, 2 wakeups/s over 60 minutes; no planted browser title stored; real-day checklist written |
 | ✅ R1 | **Rename to Kudu** (done 14 Oct, `docs/sessions/session_R1_kudu_rename.md`) | `crates/brand` with every name (dev and release); crates and binary renamed to `kudu`; scripts, plist, CI and docs switched; `kudu install` migrates an existing Solo Dev install (agent, data, Keychain key) without losing data; `docs/BRAND.md`; Part 0 reads CI | no name outside the brand module and no `solo` left anywhere a person or machine sees it (tests); migration safe at every step; everything from I1 and I2 still passes; budget unchanged |
 | — | **Ahmad's first real day** (after R1) | `kudu install`, grant Accessibility to **Kudu Dev**, work normally, lock and sleep once, paste the day's budget and metrics into `docs/dogfood.md`; then the e2e tests that need the grant | the next Mac session starts by replaying this day to check the pulse and jitter assumptions |
-| I3 | **Windows capture** (`claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
+| ✅ I3 | **Windows capture** (done 15 Oct on `win/i3`; UI tests 1–5 left for I3b; `claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
+| I3b | **Windows UI tests and a real budget hour** (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
 | I4 | **Browser extension** (Mac + Windows) | a Chrome/Edge/Brave/Arc extension (Manifest V3) → native messaging host (`com.yourkudu.kudu`) → the daemon: URL, title, domain and private flag from the browser itself; private windows dropped inside the extension; browser pages stop being "hidden" once the extension reports them; Safari noted for Phase C | tab activity lands on both OSes; a private window never does; the extension stays silent when the agent is off |
 
 ## Phase B — Understanding and the product
@@ -165,8 +186,8 @@ shared code.
 **Alpha gate (end of Phase B plus packaging):**
 - Ahmad uses it daily on the old Mac, and on the new Mac from 30 Oct.
 - Windows gets one of two:
-  - the laptop runs it for at least a week of its owner's real use, with his consent; he sends only the
-    status, budget and metric totals, never the timeline;
+  - the laptop runs it through at least a week of Ahmad's father's normal use (from I3 on), with the
+    budget and metrics read remotely;
   - or the Windows VM runs it daily, plus one 8-hour budget day on the laptop.
 - The budget holds on every machine.
 - Then about 20 hand-picked multi-hat builders join, by personal invite.

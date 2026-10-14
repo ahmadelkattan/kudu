@@ -17,8 +17,9 @@ Two promises decide whether anyone installs it:
 **I3 makes it real on Windows**, with the same watchers, the same daemon and the same two promises.
 
 ## This laptop
-- **It isn't mine.** It belongs to someone else, in another city. Most of my customers are on Windows,
-  so this is the reference Windows machine.
+- **It's my father's laptop**, in another city. He's fine with Kudu being built and tested on it, and with
+  it running there afterwards. Most of my customers are on Windows, so this is the reference Windows
+  machine.
   - Windows 11 Home 26H2 (build 26300), Intel Core Ultra 9 285H, 31 GB, x64.
   - Office (Word, Excel, PowerPoint) is installed.
 - **It's set up for us.**
@@ -43,27 +44,30 @@ Two promises decide whether anyone installs it:
 - **Stop only if** `docs/sessions/session_R1_kudu_rename.md` isn't in the repo after `git pull`. That means
   R1 isn't pushed yet.
 
-## Someone else's laptop: rules that don't bend
-1. **Touch only `C:\dev\kudu`, its `target\`, and temp folders you create.**
-   - Never open, read, change, move or close the owner's files, documents, apps or windows.
-   - His OneDrive and his browser profiles are off limits.
-2. **Browsers in tests run with a fresh temporary profile** (`--user-data-dir=<temp>`), never his. The
-   same goes for anything else that has a profile.
-3. **UI tests start only after 10 minutes without any input, and stop if input arrives.**
+## My father's laptop: the rules
+1. **Work in `C:\dev\kudu`, its `target\`, and temp folders you create.**
+   - Never change, move, delete or close his files, documents or windows.
+   - Don't rely on his apps' state either. His OneDrive and browser profiles stay as they are.
+2. **Browsers in tests run with a fresh temporary profile** (`--user-data-dir=<temp>`). That keeps the
+   planted pages away from his history and keeps the tests repeatable. The same goes for anything else
+   that has a profile.
+3. **UI tests start only after 10 minutes without any input, and stop if input arrives.** He may be using
+   the laptop, and a test must never type into his window.
    - They close only the windows they opened.
    - They close Office documents through COM without saving (`Close(SaveChanges:=False)`) and quit the
      instances they started.
    - Windows 11 Notepad restores its tabs: leave no Notepad tabs or session state behind.
-4. **The daemon records his real activity while it runs.**
-   - The report and the logs may contain only the test apps and aggregate numbers.
-   - Never put his window titles, his file names or his app list in the report.
+4. **The daemon records his real activity while it runs, and that's welcome**: it's real Windows data.
+   - Reports may use his app names and aggregate numbers.
+   - Keep his window titles and file names out of anything committed to the repo.
 5. **Nothing leaves the laptop** except `git push` to the branch and `gh` reading CI.
-6. **At the end:**
-   - stop and uninstall the daemon;
-   - remove its login item;
-   - wipe its data folder and its Credential Manager entry;
-   - delete your temp folders;
-   - confirm in the report that each is gone.
+6. **At the end, leave Kudu Dev installed and running for his normal use**, with the login item in place,
+   so later sessions find it and his days become real Windows data.
+   - Delete your temp folders and test fixtures.
+   - Make sure `kudu status` reports it healthy.
+   - Put the uninstall and wipe commands in the report.
+7. **One session at a time on this laptop.** If another session is already working in `C:\dev\kudu`,
+   stop and say so.
 
 ## Git
 - Start with `git pull` on `main`, then work on a new branch, `win/i3`.
@@ -217,8 +221,8 @@ behind `#[ignore]` and `scripts\e2e-windows.ps1`, using fixture files with **pla
    - **What is assumed and not yet proven**, including CI.
    - **Decisions I made**, each with its reason.
    - **Budget numbers** on this laptop, with the caveat that it's fast.
-   - **Cleanup:** what was uninstalled and wiped, checked.
-   - **A real-day checklist for the laptop's owner, only if he agrees to run it:** install, work a day,
-     lock and sleep once, then the commands that print the budget and the metric *totals* (no timeline),
-     and how to uninstall and wipe.
+   - **State left behind:** Kudu Dev installed and running, temp files gone, and `kudu status` output.
+   - **The real-day check for this laptop**, for me to run remotely after a day of his normal use: the
+     commands that print the day's budget and metrics, what to paste into `docs/dogfood.md`, and how to
+     uninstall and wipe if ever needed.
    - What I4 (the extension, Mac and Windows) should start with.
