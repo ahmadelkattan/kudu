@@ -494,6 +494,7 @@ impl Service {
             started_ms: self.started_ms,
             now_ms: now,
             db: self.cfg.paths.db.display().to_string(),
+            socket: Some(self.cfg.paths.socket.display().to_string()),
             key_store: self.cfg.keys.describe(),
             store_error: self.store_error.clone(),
             sqlcipher: self

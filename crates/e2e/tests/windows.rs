@@ -140,13 +140,24 @@ impl OfficeApp {
             eprintln!("{app}: {e}");
             return None;
         }
-        let visible = if app == POWERPOINT { "-1" } else { "$true" };
-        ps.run(&format!("$app.Visible = {visible}")).ok()?;
+        // From here the instance is the test's: any failure drops `me`, which quits it.
         let mut me = OfficeApp { ps, app, hwnd: 0 };
-        me.ps.run(new_doc).ok()?;
+        let visible = if app == POWERPOINT { "-1" } else { "$true" };
+        let steps = [format!("$app.Visible = {visible}"), new_doc.to_string()];
+        for step in &steps {
+            if let Err(e) = me.ps.run(step) {
+                eprintln!("{app}: {step}: {e}");
+                return None;
+            }
+        }
         sleep(1500);
-        let h = me.ps.run(hwnd_expr).ok()?;
-        me.hwnd = h.trim().parse().ok()?;
+        match me.ps.run(hwnd_expr).map(|h| h.trim().parse::<isize>()) {
+            Ok(Ok(h)) => me.hwnd = h,
+            other => {
+                eprintln!("{app}: no window handle: {other:?}");
+                return None;
+            }
+        }
         Some(me)
     }
 
@@ -169,7 +180,7 @@ impl OfficeApp {
     fn save_as(&mut self, path: &Path) {
         let p = path.display().to_string().replace('\'', "''");
         match self.app {
-            WORD => self.run(&format!("$doc.SaveAs2('{p}')")),
+            WORD => self.run(&format!("$doc.SaveAs2([ref]'{p}')")),
             _ => self.run(&format!("$doc.SaveAs('{p}')")),
         };
     }
@@ -178,14 +189,14 @@ impl OfficeApp {
 impl Drop for OfficeApp {
     fn drop(&mut self) {
         let close = match self.app {
-            WORD => "foreach ($d in @($app.Documents)) { $d.Close(0) }; $app.Quit(0)",
+            WORD => "foreach ($d in @($app.Documents)) { $d.Close([ref]0) }; $app.Quit([ref]0)",
             EXCEL => "foreach ($d in @($app.Workbooks)) { $d.Close($false) }; $app.Quit()",
             _ => "foreach ($d in @($app.Presentations)) { $d.Saved = -1; $d.Close() }; $app.Quit()",
         };
         let _ = self.ps.run(close);
         let _ = self
             .ps
-            .run("[void][Runtime.InteropServices.Marshal]::ReleaseComObject($app); Remove-Variable app, doc");
+            .run("[void][Runtime.InteropServices.Marshal]::ReleaseComObject($app); Remove-Variable app, doc; [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()");
         // Wait for the instance this test started to go. The app wasn't running when the test
         // began (else it was skipped), so any instance left is the test's own: if Quit didn't
         // end it (a dialog nobody can answer), end it.
@@ -1040,5 +1051,178 @@ fn e2e_8_pipe_acl_second_daemon_and_pause() {
             events.iter().any(|e| e.event.start >= resumed_at - 500),
             "recording resumed"
         );
+    }
+}
+
+/// 9. The budget workload (run by `scripts/budget-windows.ps1` beside the harness, not alone):
+///    for the product's `BUDGET_SWITCH_S` seconds (default 2700), an app switch about every
+///    6 s across the test apps (the Notepad stand-in, typed into each time it comes forward; an
+///    Explorer window; a fresh-profile Edge on a page), then it closes them. The quiet part of
+///    the hour is the script's. If the UI can't be driven (a screen saver, someone at the
+///    laptop), nothing is switched and the hour is an idle one; if someone touches the laptop
+///    mid-run, switching stops for good.
+#[test]
+#[ignore]
+fn budget_workload() {
+    let secs: u64 = std::env::var(kudu_brand::env_var("BUDGET_SWITCH_S"))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2700);
+    let end = Instant::now() + Duration::from_secs(secs);
+    let Some(guard) = Guard::optional() else {
+        eprintln!("workload: no switching (the UI can't be driven); waiting {secs} s");
+        while Instant::now() < end {
+            sleep(1000);
+        }
+        return;
+    };
+    let _front = RestoreFront::new();
+    let s = Scratch::new("budget");
+    let folder = s.0.join(format!("e2e-budget-{}", now_ms() % 100_000));
+    std::fs::create_dir_all(&folder).unwrap();
+    let page = s.0.join("page.html");
+    std::fs::write(
+        &page,
+        "<!doctype html><title>budget page</title><h1>budget</h1>",
+    )
+    .unwrap();
+    let editor = TestWindow::start(&s.0, NOTEPAD, &["--editor", "Notepad"]);
+    let other = TestWindow::start(&s.0, "e2e-other.exe", &["--title", "e2e other window"]);
+    let explorer = ExplorerWindow::open(&folder);
+    let edge = edge_exe().map(|e| TestBrowser::start(&e, &s.0.join("edge"), &page, &[]));
+    let mut ring: Vec<isize> = vec![editor.hwnd, other.hwnd];
+    if let Some(x) = &explorer {
+        ring.push(x.hwnd);
+    }
+    if let Some(b) = &edge {
+        ring.push(b.hwnd);
+    }
+    let (mut switches, mut typed) = (0u64, 0u64);
+    let mut i = 0usize;
+    while Instant::now() < end {
+        if std::panic::catch_unwind(|| guard.check()).is_err() {
+            eprintln!("workload: someone used the laptop; switching stops here");
+            break;
+        }
+        let h = ring[i % ring.len()];
+        i += 1;
+        if ui::activate(h) {
+            switches += 1;
+            if h == editor.hwnd && ui::foreground() == h {
+                ui::type_text(h, "budget typing ");
+                typed += 1;
+            }
+        }
+        sleep(4000 + (now_ms() % 4000) as u64);
+    }
+    drop(edge);
+    drop(explorer);
+    other.close();
+    editor.close();
+    drop(_front);
+    eprintln!("workload: {switches} switches, typed {typed} times");
+    while Instant::now() < end {
+        sleep(1000);
+    }
+}
+
+/// 2b. Office's document signals, live, without the focus: Word, Excel and PowerPoint started by
+///    the test through COM (each only if the owner doesn't have it open), driven through the
+///    states of test 2, and each state read the way the daemon reads it: the window's caption
+///    with `GetWindowTextW`, the document through the real `OfficeReader` (COM, with its
+///    timeout), and the Windows rules (`doc::window_obs`). It needs no window in front, so it
+///    runs behind a screen saver; the focus path is test 2's.
+#[test]
+#[ignore]
+fn e2e_2b_office_signals_without_focus() {
+    use kudu_capture_windows::doc::{office_kind, window_obs};
+    use kudu_capture_windows::win::{office::OfficeReader, sys};
+    use kudu_watcher::doc::{DocStrings, WindowSnapshot};
+    let Some(guard) = Guard::idle_only() else {
+        return;
+    };
+    let s = Scratch::new("office");
+    let mut reader = OfficeReader::new();
+    let mut results = Vec::new();
+    let mut ran = 0;
+    for app in [WORD, EXCEL, POWERPOINT] {
+        guard.check();
+        let Some(mut o) = OfficeApp::start(app) else {
+            results.push(format!(
+                "{app}: skipped (not installed, or the owner has it open)"
+            ));
+            continue;
+        };
+        ran += 1;
+        let hwnd = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
+        let kind = office_kind(app).unwrap();
+        // Read like the daemon does, waiting up to 10 s for the state to show.
+        let mut read = |reader: &mut OfficeReader,
+                        what: &str,
+                        want: &dyn Fn(&kudu_capture::WindowObs) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                reader.clear_backoff();
+                let d = reader.read(hwnd, kind);
+                let snap = WindowSnapshot {
+                    title: sys::caption(hwnd),
+                    document: d.as_ref().map(|d| d.full_name.clone()),
+                    app_edited: d.as_ref().map(|d| !d.saved),
+                    app_untitled: d.as_ref().map(|d| d.never_saved),
+                    ..Default::default()
+                };
+                let obs = window_obs(app, &snap, &DocStrings::english());
+                if want(&obs) {
+                    results.push(format!(
+                        "{app} {what}: doc {}, edited {}, untitled {} (COM answered: {})",
+                        if obs.path.is_some() {
+                            "the saved path"
+                        } else {
+                            "none"
+                        },
+                        obs.edited,
+                        obs.untitled,
+                        d.is_some()
+                    ));
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{app} {what}: got {obs:?} (COM: {d:?})"
+                );
+                sleep(500);
+            }
+        };
+        read(&mut reader, "new", &|w| {
+            w.path.is_none() && !w.edited && w.untitled
+        });
+        o.type_into();
+        read(&mut reader, "typed", &|w| w.edited && w.untitled);
+        let ext = match app {
+            WORD => "docx",
+            EXCEL => "xlsx",
+            _ => "pptx",
+        };
+        let path = s.0.join(format!("e2e saved.{ext}"));
+        o.save_as(&path);
+        let want = path.display().to_string();
+        read(&mut reader, "saved", &|w| {
+            w.path.as_deref() == Some(want.as_str()) && !w.edited && !w.untitled
+        });
+        o.type_into();
+        read(&mut reader, "typed again", &|w| {
+            w.path.as_deref() == Some(want.as_str()) && w.edited && !w.untitled
+        });
+        drop(o);
+    }
+    for r in &results {
+        eprintln!("{r}");
+    }
+    eprintln!(
+        "office reader: {} calls, {} timeouts, {} failures",
+        reader.calls, reader.timeouts, reader.failures
+    );
+    if ran == 0 {
+        skip!("no Office app could be started");
     }
 }

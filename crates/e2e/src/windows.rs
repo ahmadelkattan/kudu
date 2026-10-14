@@ -374,7 +374,9 @@ impl Ps {
         self.n += 1;
         let marker = format!("__done_{}__", self.n);
         let cmd = format!(
-            "try {{ {line} | Out-String -Width 400 | Write-Output; Write-Output '{marker}ok' }} catch {{ Write-Output ($_.Exception.Message); Write-Output '{marker}err' }}\n"
+            // Dot-sourced, so an assignment in the line stays in the session; its output is
+            // collected before it is turned into text.
+            "try {{ $ErrorActionPreference = 'Stop'; $__out = . {{ {line} }}; $__out | Out-String -Width 400 | Write-Output; Write-Output '{marker}ok' }} catch {{ Write-Output ($_.Exception.Message); Write-Output '{marker}err' }}\n"
         );
         self.stdin
             .write_all(cmd.as_bytes())
@@ -567,6 +569,22 @@ pub mod ui {
 
         /// For a test that can do without the UI: the guard when the UI may be driven, else
         /// `None` (said on stderr, not as a skip).
+        /// For a test that opens windows but never brings one forward or types (it works behind
+        /// a screen saver): only the time without input is required.
+        pub fn idle_only() -> Option<Guard> {
+            let idle = idle_secs();
+            if idle < required_idle_s() {
+                eprintln!(
+                    "SKIPPED: the laptop was used {idle:.0} s ago; UI tests need {:.0} s without input",
+                    required_idle_s()
+                );
+                return None;
+            }
+            Some(Guard {
+                start_input: last_input_tick(),
+            })
+        }
+
         pub fn optional() -> Option<Guard> {
             match Guard::unavailable() {
                 Some(why) => {

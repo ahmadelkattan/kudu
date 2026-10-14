@@ -1321,6 +1321,13 @@ fn print_old_install() {
             );
         }
     }
+    // Windows: the login item, as the Run key holds it.
+    #[cfg(windows)]
+    match kudu_daemon::win::run_value(ACTIVE.windows_run_value()) {
+        Ok(Some(cmd)) => println!("login item: {cmd}"),
+        Ok(None) => println!("login item: none (`{BIN} install` adds it)"),
+        Err(_) => {}
+    }
 }
 
 fn print_settings(s: &SettingsReport) {

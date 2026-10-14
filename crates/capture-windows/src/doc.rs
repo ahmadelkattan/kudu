@@ -335,7 +335,7 @@ mod tests {
         );
         assert!(o.untitled && o.edited);
         // Saved to a path.
-        let p = r"C:\Temp\kudu e2e\report.docx";
+        let p = r"C:\Temp\e2e\report.docx";
         let o = window_obs(
             "winword.exe",
             &office("report.docx - Word", p, true, false),

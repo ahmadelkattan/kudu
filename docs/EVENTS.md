@@ -90,8 +90,12 @@ heartbeats with what it knows, never with "now" alone:
 Every afk timestamp it sends is at or after the previous one. Unlocking counts as activity;
 after an unlock, a wake or a start nothing is stamped before that instant.
 
-Bucket watcher names on macOS: `mac-app`, `mac-window`, `mac-afk`, `mac-system`. They carry no
-product name, so a rename never touches stored data (docs/BRAND.md).
+The Windows watcher (I3) stamps afk heartbeats the same way: it is the same code
+(`crates/watcher`), with `GetLastInputInfo` for the last input.
+
+Bucket watcher names on macOS: `mac-app`, `mac-window`, `mac-afk`, `mac-system`; on Windows:
+`win-app`, `win-window`, `win-afk`, `win-system`. They carry no product name, so a rename never
+touches stored data (docs/BRAND.md).
 
 ### System transitions
 
@@ -188,3 +192,10 @@ Applied to window titles, browser titles, document paths and normalised URLs:
 - While the daemon runs, only it opens the store; the CLI talks to it through a Unix socket
   beside the database (mode 0600, in a 0700 directory, same-user peers only). Files are created
   with umask 077.
+- On Windows (I3) the same JSON lines go over a named pipe, named for the user's SID (and, for
+  a store other than the default one, for the store's path): its ACL lets in the user and SYSTEM
+  only, it refuses remote clients, it can't be created while someone else serves the name, and
+  the daemon checks every client's user SID. The client opens it at the identification level
+  and refuses a pipe served by another user. One daemon per store is the same lock
+  (`LockFileEx` on `daemon.lock`). The store lives in the user's profile (`%APPDATA%`), private
+  to the user, SYSTEM and administrators.

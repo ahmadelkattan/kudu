@@ -559,10 +559,12 @@ name = "kudu-e2e"
 version = "0.1.0"
 dependencies = [
  "kudu-brand",
+ "kudu-capture",
  "kudu-capture-windows",
  "kudu-core",
  "kudu-daemon",
  "kudu-testkit",
+ "kudu-watcher",
  "libc",
  "objc2-app-kit",
  "objc2-application-services",

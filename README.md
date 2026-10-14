@@ -8,25 +8,29 @@ encrypted store, the privacy rules, the metric queries, and the three ways every
 is tested (synthetic persona weeks with answer keys, planted privacy traps, and a
 resource-budget harness). Session I2 made it real on macOS: a daemon that records the
 frontmost app, the focused window and its document, idle, lock and sleep, installed as a
-login item, with a live probe. Session R1 gave everything its name, from one place. Windows
-capture arrives in I3, the browser extension in I4.
+login item, with a live probe. Session R1 gave everything its name, from one place. Session I3
+made it real on Windows, with the same design and the same daemon. The browser extension
+arrives in I4.
 
 | crate | what it is |
 |---|---|
 | `crates/brand` (`kudu-brand`) | every name the product leaves on a machine or shows a person, dev and release; no dependencies |
 | `crates/capture` (`kudu-capture`) | what watchers observe, and the `Watcher` trait |
+| `crates/watcher` (`kudu-watcher`) | the watcher's design, shared by both OSes and tested with a fake OS: the state machine, idle with back-dating, clock jumps, document signals |
 | `crates/capture-macos` (`kudu-capture-macos`) | the macOS watcher: NSWorkspace, Accessibility (shallow, observers first), idle, lock, sleep, clock jumps |
+| `crates/capture-windows` (`kudu-capture-windows`) | the Windows watcher: out-of-context window-event hooks, captions, Office's document through COM, idle, lock, sleep (Modern Standby included), clock jumps |
 | `crates/core` (`kudu-core`) | heartbeat merge, encrypted store, privacy, pause/delete/export/wipe, metrics |
-| `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket, the login item, the move from the old dev install |
+| `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket (a named pipe on Windows), the login item and its supervisor on Windows, the move from the old dev install |
 | `crates/cli` (`kudu-cli`) | the one binary, `kudu`: `kudu daemon` and every command |
 | `crates/fixtures` (`kudu-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps |
 | `crates/budget` (`kudu-budget`) | measures CPU, memory, wakeups and writes: of the core under load, or of a running daemon (`--pid`) |
 | `crates/testkit` (`kudu-testkit`) | test-only: an independent SQLCipher page decryptor and byte scans |
-| `crates/e2e` (`kudu-e2e`) | planted end-to-end tests on real apps (all ignored; `scripts/e2e-macos.sh`) |
+| `crates/e2e` (`kudu-e2e`) | planted end-to-end tests on real apps (all ignored; `scripts/e2e-macos.sh`, `scripts\e2e-windows.ps1`), and the `test-window` app the Windows tests use |
 
 Every name (the app, the bundle id, the folders, the files, the env-var prefix) is in
-[docs/BRAND.md](docs/BRAND.md), with where it lands on a machine. The macOS signals and which
-app gives which are in [docs/MACOS_SIGNALS.md](docs/MACOS_SIGNALS.md). The contract is in
+[docs/BRAND.md](docs/BRAND.md), with where it lands on a machine. The signals and which app
+gives which are in [docs/MACOS_SIGNALS.md](docs/MACOS_SIGNALS.md) and
+[docs/WINDOWS_SIGNALS.md](docs/WINDOWS_SIGNALS.md). The contract is in
 [docs/EVENTS.md](docs/EVENTS.md) and every metric's definition in
 [docs/METRICS.md](docs/METRICS.md). Session reports are in [docs/sessions/](docs/sessions/).
 
@@ -110,6 +114,82 @@ choose.
 dialog. The daemon itself never shows one: if it can't read the key, it records nothing,
 `kudu status` says why, and running `scripts/install-macos.sh` (or the bundle's
 `kudu install`) again fixes it.
+
+## On Windows (Windows 10 or 11, x64)
+
+**Build.** Rust stable with the MSVC toolchain, the Visual Studio Build Tools (C++), and
+Strawberry Perl for OpenSSL's build (set `OPENSSL_SRC_PERL` to its `perl.exe` if another Perl
+comes first on the `PATH`, as Git Bash's does). No admin rights are needed for anything below.
+
+```powershell
+cargo build --workspace
+cargo test --workspace
+```
+
+**Install the daemon** (per user, no admin, no dialog):
+
+```powershell
+cargo build --release -p kudu-cli
+.\target\release\kudu.exe install
+```
+
+`kudu install` copies the binary to `%LOCALAPPDATA%\Programs\Kudu Dev\`, creates the database
+key in Windows Credential Manager (a generic credential, target `com.yourkudu.kudu.dev:default`,
+kept on this machine only), writes the login item (a value named `com.yourkudu.kudu.dev` under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) and starts it. The login item runs
+`kudu daemon --supervise`: a small supervisor with no window that runs the daemon and starts it
+again within a second or two if it dies (Windows' equivalent of launchd's `KeepAlive`). The data
+lives in `%APPDATA%\Kudu Dev\` and the daemon's log (operational messages only) in
+`%LOCALAPPDATA%\Kudu Dev\daemon.log`. The CLI talks to the daemon over a named pipe that only
+your user (and SYSTEM) may open; the daemon checks every client's user and refuses any other.
+There is no permission to grant on Windows: titles come from the window's caption, and Office's
+document from Office itself.
+
+```powershell
+$k = "$env:LOCALAPPDATA\Programs\Kudu Dev\kudu.exe"
+& $k status            # the daemon, the store, what is recorded right now
+& $k probe             # events as they are recorded; --all for every heartbeat
+& $k metrics --day today
+& $k uninstall         # removes the login item, stops the daemon, removes the copy
+& $k wipe --yes        # the data and the Credential Manager key
+```
+
+The same diagnostics without a daemon: `cargo run -p kudu-capture-windows --example state`
+prints the lock state, whether a display request or a screen saver is active, and the seconds
+since input.
+
+**Unsigned dev builds.** On a PC with **Smart App Control** on, Windows blocks every unsigned
+binary outright, with no way to allow it: the dev build runs only where it is off. Builds for
+people get signed (Azure Trusted Signing or a certificate) before the alpha. Windows Defender
+scans the new binary on first run; no exclusion is needed (or added: that needs admin).
+
+**End-to-end tests** (on a real PC; they open and close their own windows):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\e2e-windows.ps1       # all, one at a time
+powershell -ExecutionPolicy Bypass -File scripts\e2e-windows.ps1 e2e_4 # those matching
+```
+
+App switches through a Notepad stand-in, Explorer, Word and Edge; document state in Word, Excel
+and PowerPoint through COM; a password manager's window and a browser page with planted titles
+never landing; a planted file name landing redacted; lock and sleep injected into the daemon's
+own window; `taskkill /F` under the supervisor; the real login item installed and removed; the
+pipe's ACL and pause. The tests that drive the UI start only after 10 minutes without input
+(set the product's `E2E_IDLE_S` to change that at your own desk) and only while no screen saver
+has the screen, and stop if someone uses the PC. They never start Windows 11 Notepad (it
+restores its last session's tabs, which may be someone else's), and they quit only the Office
+instances they started, without saving.
+
+**Budget** (installs the release build under a test label, measures it, uninstalls and wipes):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\budget-windows.ps1 -Minutes 60 -QuietMinutes 15
+powershell -ExecutionPolicy Bypass -File scripts\other-apps-windows.ps1 -Minutes 5
+```
+
+On Windows the harness reports CPU (% of one core), the working set and private bytes, context
+switches a second (the wakeup proxy: interrupt wakeups need admin rights to read), I/O writes
+and SQLite pages. The daemon's targets are the same: under 0.5% of one core and 30 MB.
 
 ## Run the CLI on a fixture
 
@@ -214,7 +294,10 @@ writes. The daemon's targets: under 0.5% of one core, under 30 MB and under 2 wa
 
 ## CI
 
-`.github/workflows/ci.yml` builds and tests on macOS Intel, macOS Apple Silicon, Windows and
-Linux, runs the budget harness on each, and checks formatting, clippy, licences and secrets.
-The live macOS tests (in-process AppKit, end-to-end) don't run in CI; they need a desktop
-session and are run with `scripts/e2e-macos.sh`.
+`.github/workflows/ci.yml` builds and tests on Windows and Linux on every push and pull request,
+and on macOS Intel and Apple Silicon only on a push to `main` or a manual run (macOS minutes
+cost ten times as much). It runs the budget harness on each, checks formatting, clippy (on
+Linux, and on Windows for the Windows-only code), licences and secrets, and the Windows job
+uploads a zipped dev build (`kudu.exe` and `scripts\install-windows.ps1`). Branches named
+`win/*` (sessions on the Windows laptop, verified there) don't run CI at all. The live tests
+(in-process AppKit, end-to-end) don't run in CI; they need a desktop session.

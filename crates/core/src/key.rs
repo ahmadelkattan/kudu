@@ -343,6 +343,22 @@ mod tests {
     }
 
     #[test]
+    fn the_credential_manager_target_is_the_brands() {
+        let k = KeychainKeyProvider::new("default");
+        assert_eq!(
+            k.credential_target(),
+            kudu_brand::ACTIVE.credential_target("default")
+        );
+        let other = KeychainKeyProvider::with_service("svc", "acct");
+        assert_eq!(other.credential_target(), "svc:acct");
+        if cfg!(target_os = "windows") {
+            assert!(k
+                .describe()
+                .contains(&kudu_brand::ACTIVE.credential_target("default")));
+        }
+    }
+
+    #[test]
     fn dev_file_provider() {
         let dir = tempfile::tempdir().unwrap();
         let p = DevFileKeyProvider::new(dir.path().join("k/dev.key"));

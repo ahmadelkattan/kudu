@@ -7,16 +7,33 @@ the named tests to fail. Restores every file afterwards.
     python3 scripts/mutation-check.py --check    # only check every mutation still applies
 
 A mutation whose text is not found is reported as STALE (the code moved; update it here).
+A mutation of code that only one OS compiles or tests (the Unix socket, launchd, the named
+pipe) names that OS, and on any other it is reported as SKIP, not counted: run the check on
+each OS (I1 to R1 ran it on the Mac; I3 on Windows).
+
+Files are read and restored byte for byte, so a Windows checkout's CRLF line endings survive.
 """
 
 import pathlib
+import platform
 import re
 import subprocess
 import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BRAND = (ROOT / "crates/brand/src/lib.rs").read_text()
+BRAND = (ROOT / "crates/brand/src/lib.rs").read_text(encoding="utf-8")
+
+SYSTEM = platform.system()  # "Darwin", "Linux", "Windows"
+
+
+def runs_here(where):
+    """Whether a mutation for `where` (None: every OS) can be caught on this OS."""
+    return where is None or {
+        "unix": SYSTEM in ("Darwin", "Linux"),
+        "macos": SYSTEM == "Darwin",
+        "windows": SYSTEM == "Windows",
+    }[where]
 
 
 def brand(const):
@@ -29,7 +46,8 @@ def dev(field):
     return re.search(rf'{field}: "([^"]*)",', BRAND).group(1)
 
 
-# (name, file, [(old, new), ...], cargo test arguments that must fail)
+# (name, file, [(old, new), ...], cargo test arguments that must fail[, the only OS: "unix",
+# "macos" or "windows"])
 MUTATIONS = [
     (
         "heartbeat: bridge gaps (no pulse check)",
@@ -187,39 +205,39 @@ MUTATIONS = [
     ),
     (
         "watcher: reads browser and excluded-app windows",
-        "crates/capture-macos/src/core.rs",
+        "crates/watcher/src/core.rs",
         [("        let obs = if (self.cfg.skip_window)(&app.app_id) {", "        let obs = if false {")],
-        ["-p", "kudu-capture-macos", "--lib", "core::"],
+        ["-p", "kudu-watcher", "--lib", "core::"],
     ),
     (
         "watcher: sends app and window heartbeats while locked",
-        "crates/capture-macos/src/core.rs",
+        "crates/watcher/src/core.rs",
         [("        if !self.recording() {\n            return;\n        }\n        if self.app.is_some() {", "        if self.app.is_some() {")],
-        ["-p", "kudu-capture-macos", "--lib", "core::"],
+        ["-p", "kudu-watcher", "--lib", "core::"],
     ),
     (
         "watcher: ignores the lock state at start",
-        "crates/capture-macos/src/core.rs",
+        "crates/watcher/src/core.rs",
         [("        if os.screen_locked() == Some(true) {", "        if false {")],
-        ["-p", "kudu-capture-macos", "--lib", "core::"],
+        ["-p", "kudu-watcher", "--lib", "core::"],
     ),
     (
         "afk: idle not back-dated to the last input",
-        "crates/capture-macos/src/afk.rs",
+        "crates/watcher/src/afk.rs",
         [("        let at = self.evidence.max(self.floor).min(now);", "        let at = now;")],
-        ["-p", "kudu-capture-macos", "--lib", "afk::"],
+        ["-p", "kudu-watcher", "--lib", "afk::"],
     ),
     (
         "afk: no bridging (pauses split, late idle leaves a gap)",
-        "crates/capture-macos/src/afk.rs",
+        "crates/watcher/src/afk.rs",
         [("        while to - t > self.step_ms {", "        while false {")],
-        ["-p", "kudu-capture-macos", "--lib", "afk::"],
+        ["-p", "kudu-watcher", "--lib", "afk::"],
     ),
     (
         "afk: assertions not checked on the look that turns idle",
-        "crates/capture-macos/src/core.rs",
+        "crates/watcher/src/core.rs",
         [("            && (self.afk.would_turn_idle(now.wall_ms, secs)", "            && (false")],
-        ["-p", "kudu-capture-macos", "--lib", "core::"],
+        ["-p", "kudu-watcher", "--lib", "core::"],
     ),
     (
         "assertions: keep-awake tools count as watching",
@@ -229,45 +247,49 @@ MUTATIONS = [
     ),
     (
         "doc: edited ignores the close button",
-        "crates/capture-macos/src/doc.rs",
+        "crates/watcher/src/doc.rs",
         [("    if snap.close_button_edited == Some(true) {", "    if false {")],
-        ["-p", "kudu-capture-macos", "--lib", "doc::"],
+        ["-p", "kudu-watcher", "--lib", "doc::"],
     ),
     (
         "doc: untitled ignores AXDocument",
-        "crates/capture-macos/src/doc.rs",
+        "crates/watcher/src/doc.rs",
         [("    if has_document {\n        return false;\n    }\n", "")],
-        ["-p", "kudu-capture-macos", "--lib", "doc::"],
+        ["-p", "kudu-watcher", "--lib", "doc::"],
     ),
     (
         "clock: jumps not detected",
-        "crates/capture-macos/src/clock.rs",
+        "crates/watcher/src/clock.rs",
         [("        (delta.abs() >= self.threshold_ms).then_some(delta)", "        (delta.abs() >= self.threshold_ms).then_some(delta).filter(|_| false)")],
-        ["-p", "kudu-capture-macos", "--lib", "clock::"],
+        ["-p", "kudu-watcher", "--lib", "clock::"],
     ),
     (
         "socket: any user may connect",
         "crates/daemon/src/server.rs",
         [("    peer_uid == own_uid\n", "    let _ = (peer_uid, own_uid);\n    true\n")],
         ["-p", "kudu-daemon", "--lib", "server::"],
+        "unix",
     ),
     (
         "socket: readable by everyone",
         "crates/daemon/src/server.rs",
         [("std::fs::Permissions::from_mode(0o600)", "std::fs::Permissions::from_mode(0o666)")],
         ["-p", "kudu-daemon", "--test", "ipc", "private"],
+        "unix",
     ),
     (
         "socket: data directory not private",
         "crates/daemon/src/paths.rs",
         [("std::fs::Permissions::from_mode(0o700)", "std::fs::Permissions::from_mode(0o755)")],
         ["-p", "kudu-daemon", "--test", "ipc", "private"],
+        "unix",
     ),
     (
         "lock: a second daemon may open the store",
         "crates/daemon/src/lock.rs",
         [("        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };", "        let rc = 0;")],
         ["-p", "kudu-daemon", "--test", "ipc", "second_daemon"],
+        "unix",
     ),
     (
         "daemon: no flush every 5 s",
@@ -298,6 +320,7 @@ MUTATIONS = [
         "crates/daemon/src/launchd.rs",
         [("    <key>KeepAlive</key>\n    <true/>\n    <key>LimitLoadToSessionType</key>", "    <key>KeepAlive</key>\n    <false/>\n    <key>LimitLoadToSessionType</key>")],
         ["-p", "kudu-daemon", "--lib", "launchd::"],
+        "macos",
     ),
     # ---- R1: the rename and the brand ----
     (
@@ -329,60 +352,170 @@ MUTATIONS = [
         "crates/daemon/src/launchd.rs",
         [("pub const LABEL: &str = ACTIVE.launchd_label();", "pub const LABEL: &str = kudu_brand::LEGACY_LABEL;")],
         ["-p", "kudu-daemon", "--lib", "launchd::"],
+        "macos",
     ),
     (
         "status: the old install not named",
         "crates/cli/src/main.rs",
         [("        if found.any() {", "        if false {")],
         ["-p", "kudu-cli", "--test", "cli", "status_names"],
+        "macos",
     ),
     (
         "migration: the old item deleted before the moved store is verified",
         "crates/daemon/src/migrate.rs",
         [("        // 4. The store, opened with the new item's key. Only then the old item goes.\n", "        // 4. The store, opened with the new item's key. Only then the old item goes.\n        let _ = old_keys.delete();\n")],
         ["-p", "kudu-daemon", "--lib", "migrate::"],
+        "unix",
     ),
     (
         "migration: both stores exist, the old one moved anyway",
         "crates/daemon/src/migrate.rs",
         [("    if found.data && l.new_dir.exists() {", "    if false {")],
         ["-p", "kudu-daemon", "--lib", "migrate::"],
+        "unix",
     ),
     (
         "migration: a failed step not undone",
         "crates/daemon/src/migrate.rs",
         [("        while let Some(u) = undo.pop() {", "        while let Some(u) = undo.pop().filter(|_| false) {")],
         ["-p", "kudu-daemon", "--lib", "migrate::"],
+        "unix",
     ),
     (
         "migration: the old agent left running",
         "crates/daemon/src/migrate.rs",
         [("        if let Err(e) = ops.bootout(LEGACY_LABEL) {", "        if let Err(e) = Ok::<(), String>(()) {")],
         ["-p", "kudu-daemon", "--lib", "migrate::"],
+        "unix",
+    ),
+    # ---- I3: Windows capture and the daemon on Windows ----
+    (
+        "pipe: any user may connect",
+        "crates/daemon/src/win.rs",
+        [("    !own_sid.is_empty() && peer_sid.eq_ignore_ascii_case(own_sid)\n", "    let _ = (peer_sid, own_sid);\n    true\n")],
+        ["-p", "kudu-daemon", "--lib", "win::"],
+        "windows",
+    ),
+    (
+        "pipe: the default ACL (no security descriptor of its own)",
+        "crates/daemon/src/server_windows.rs",
+        [("            Some(&security.attrs),", "            None,")],
+        ["-p", "kudu-daemon", "--test", "ipc", "private"],
+        "windows",
+    ),
+    (
+        "pipe: a second server may take the name",
+        "crates/daemon/src/server_windows.rs",
+        [("        open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;\n", "")],
+        ["-p", "kudu-daemon", "--test", "ipc", "private"],
+        "windows",
+    ),
+    (
+        "lock: a second daemon may open the store (Windows)",
+        "crates/daemon/src/lock.rs",
+        [("    match file.try_lock() {", "    match Ok::<(), std::fs::TryLockError>(()) {")],
+        ["-p", "kudu-daemon", "--test", "ipc", "second_daemon"],
+        "windows",
+    ),
+    (
+        "supervisor: a crashed daemon waits two minutes",
+        "crates/daemon/src/run_windows.rs",
+        [("        return Duration::from_millis(250);", "        return Duration::from_secs(120);")],
+        ["-p", "kudu-daemon", "--lib", "run::"],
+        "windows",
+    ),
+    (
+        "key: the Credential Manager target not the brand's",
+        "crates/core/src/key.rs",
+        [("            kudu_brand::ACTIVE.credential_target(&self.account)", "            self.account.clone()")],
+        ["-p", "kudu-core", "--lib", "key::"],
+    ),
+    (
+        "privacy: a Windows password manager not excluded",
+        "crates/core/src/privacy/defaults.rs",
+        [('    "keepassxc.exe",\n', "")],
+        ["-p", "kudu-core", "--lib", "defaults::"],
+    ),
+    (
+        "watcher: Windows writes macOS's buckets",
+        "crates/capture-windows/src/lib.rs",
+        [("    cfg.names = WatcherNames::WINDOWS;\n", "")],
+        ["-p", "kudu-capture-windows", "--lib", "tests::"],
+    ),
+    (
+        "doc (Windows): Office's Saved ignored",
+        "crates/capture-windows/src/doc.rs",
+        [("    if let Some(e) = snap.app_edited {", "    if let Some(e) = None::<bool> {")],
+        ["-p", "kudu-capture-windows", "--lib", "doc::"],
+    ),
+    (
+        "doc (Windows): Notepad's star ignored",
+        "crates/capture-windows/src/doc.rs",
+        [("    if STAR_EDITORS.contains(&app_id) && caption.starts_with('*') {", "    if false {")],
+        ["-p", "kudu-capture-windows", "--lib", "doc::"],
+    ),
+    (
+        "doc (Windows): untitled ignores the saved path",
+        "crates/capture-windows/src/doc.rs",
+        [("    if has_path {\n        return false;\n    }\n", "")],
+        ["-p", "kudu-capture-windows", "--lib", "doc::"],
+    ),
+    (
+        "doc (Windows): a OneDrive URL kept as a document path",
+        "crates/capture-windows/src/doc.rs",
+        [("    let path = snap.document.as_deref().and_then(local_path);", "    let path = snap.document.clone();")],
+        ["-p", "kudu-capture-windows", "--lib", "doc::"],
+    ),
+    (
+        "sleep (Windows): the display going off isn't sleep",
+        "crates/capture-windows/src/power.rs",
+        [("            self.display_off_since.get_or_insert(now);", "            let _ = now;")],
+        ["-p", "kudu-capture-windows", "--lib", "power::"],
+    ),
+    (
+        "idle (Windows): a display request behind a screen saver keeps the user active",
+        "crates/capture-windows/src/power.rs",
+        [("    display_required && !screen_saver", "    display_required")],
+        ["-p", "kudu-capture-windows", "--lib", "power::"],
     ),
 ]
 
 
+def read(path):
+    """The file's text with LF line endings, and whether it had CRLF."""
+    text = path.read_bytes().decode("utf-8")
+    return text.replace("\r\n", "\n"), "\r\n" in text
+
+
 def cargo_test(args):
     cmd = ["cargo", "test", "--quiet", *args]
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return p.returncode, p.stdout + p.stderr
 
 
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     if only == "--check":
-        stale = [n for n, rel, edits, _ in MUTATIONS if not all(o in (ROOT / rel).read_text() for o, _ in edits)]
+        stale = [m[0] for m in MUTATIONS if not all(o in read(ROOT / m[1])[0] for o, _ in m[2])]
         for n in stale:
             print(f"STALE   {n}")
         print(f"{len(MUTATIONS) - len(stale)}/{len(MUTATIONS)} mutations apply")
         sys.exit(1 if stale else 0)
     results = []
-    for name, rel, edits, args in MUTATIONS:
+    skipped = []
+    for m in MUTATIONS:
+        name, rel, edits, args = m[:4]
+        where = m[4] if len(m) > 4 else None
         if only and only not in name:
             continue
+        if not runs_here(where):
+            skipped.append(name)
+            print(f"SKIP    {name} ({where} only)", flush=True)
+            continue
         path = ROOT / rel
-        original = path.read_text()
+        raw = path.read_bytes()
+        original, crlf = read(path)
         mutated = original
         stale = False
         for old, new in edits:
@@ -396,10 +529,11 @@ def main():
             continue
         start = time.time()
         try:
-            path.write_text(mutated)
+            text = mutated.replace("\n", "\r\n") if crlf else mutated
+            path.write_bytes(text.encode("utf-8"))
             code, out = cargo_test(args)
         finally:
-            path.write_text(original)
+            path.write_bytes(raw)
         took = time.time() - start
         if "error[E" in out or "could not compile" in out:
             verdict = "NOBUILD"
@@ -412,7 +546,8 @@ def main():
         if verdict == "NOBUILD":
             print(out[-2000:])
     bad = [r for r in results if r[1] != "CAUGHT"]
-    print(f"\n{len(results) - len(bad)}/{len(results)} mutations caught")
+    print(f"\n{len(results) - len(bad)}/{len(results)} mutations caught", end="")
+    print(f"; {len(skipped)} skipped (another OS's code)" if skipped else "")
     sys.exit(1 if bad else 0)
 
 

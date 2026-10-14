@@ -23,6 +23,7 @@ Set-Item -Path ("env:" + $names.ENV_PREFIX + "E2E_BIN") -Value "$root\target\deb
 $tests = @(
     "e2e_1_app_switches_land_within_two_seconds",
     "e2e_2_document_state",
+    "e2e_2b_office_signals_without_focus",
     "e2e_3_excluded_app",
     "e2e_4_browsers_fail_closed",
     "e2e_5_redaction_live",

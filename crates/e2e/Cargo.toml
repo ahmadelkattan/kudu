@@ -43,6 +43,8 @@ kudu-core.workspace = true
 kudu-daemon.workspace = true
 kudu-testkit.workspace = true
 kudu-capture-windows.workspace = true
+kudu-capture.workspace = true
+kudu-watcher.workspace = true
 serde_json.workspace = true
 windows = { version = "0.62", features = [
     "Win32_Foundation",

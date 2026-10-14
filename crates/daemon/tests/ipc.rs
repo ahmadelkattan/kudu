@@ -124,10 +124,12 @@ fn the_socket_and_its_directory_are_private_and_a_second_daemon_is_refused() {
         test_notifications: false,
         flush_every_ms: 5_000,
     });
-    assert!(
-        second.is_err(),
-        "a second daemon on the same store must be refused"
-    );
+    // By the store lock itself (on Windows the pipe would refuse a second server too, which
+    // must not hide a broken lock).
+    match second {
+        Ok(_) => panic!("a second daemon on the same store must be refused"),
+        Err(e) => assert!(e.contains("already running"), "refused by the lock: {e}"),
+    }
     // A request the daemon can't parse gets an error, and the connection still works.
     use std::io::{BufRead, Write};
     #[cfg(unix)]
@@ -173,6 +175,12 @@ fn unix_modes(paths: &Paths) {
 /// user. Read from the pipe itself, as a client sees it.
 #[cfg(windows)]
 fn pipe_acl(paths: &Paths) {
+    // Nobody else may serve the pipe's name while the daemon does (a squatter, or a second
+    // daemon past a broken lock).
+    assert!(
+        kudu_daemon::server::bind(paths).is_err(),
+        "a second server on the same pipe must be refused"
+    );
     let c = client(paths);
     let sddl = c.pipe_sddl().unwrap();
     let me = kudu_daemon::win::user_sid().unwrap();
