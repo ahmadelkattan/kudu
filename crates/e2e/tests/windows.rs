@@ -211,8 +211,8 @@ impl Drop for OfficeApp {
     }
 }
 
-/// An Explorer window on a folder the test made: found by its caption (the folder's name),
-/// closed with `WM_CLOSE`.
+/// An Explorer window on a folder the test made: found by its caption (the folder's name, then
+/// " - File Explorer" on Windows 11), closed with `WM_CLOSE`.
 struct ExplorerWindow {
     hwnd: isize,
 }
@@ -222,7 +222,11 @@ impl ExplorerWindow {
         let name = dir.file_name()?.to_string_lossy().to_string();
         Command::new("explorer.exe").arg(dir).spawn().ok()?;
         let hwnd = ui::wait_for(Duration::from_secs(15), || {
-            ui::windows_titled(|t| t == name).into_iter().next()
+            ui::windows_titled(|t| {
+                t == name || t.strip_prefix(&name).is_some_and(|r| r.starts_with(" - "))
+            })
+            .into_iter()
+            .next()
         })?;
         Some(ExplorerWindow { hwnd })
     }
@@ -260,6 +264,10 @@ fn e2e_1_app_switches_land_within_two_seconds() {
     let probe = ProbeLog::start(&d.paths);
     let notepad = TestWindow::start(&s.0, NOTEPAD, &["--editor", "Notepad"]);
     let explorer = ExplorerWindow::open(&folder);
+    assert!(
+        explorer.is_some(),
+        "the test's Explorer window was never found"
+    );
     let word = OfficeApp::start(WORD);
     let edge = edge_exe().map(|e| TestBrowser::start(&e, &s.0.join("edge"), &page, &[]));
     let mut apps: Vec<(&str, isize)> = vec![(NOTEPAD, notepad.hwnd)];
@@ -347,10 +355,12 @@ fn e2e_2_document_state() {
     let probe = ProbeLog::start(&d.paths);
     let mut results = Vec::new();
 
-    // The Notepad stand-in: Notepad's own captions, typed into for real.
+    // The Notepad stand-in: Notepad's own captions, typed into for real. A new window usually
+    // comes to the front by itself, so its first event can precede `activate`: wait from before
+    // it started.
+    let t = Instant::now();
     let mut np = TestWindow::start(&s.0, NOTEPAD, &["--editor", "Notepad"]);
     assert!(ui::activate(np.hwnd));
-    let t = Instant::now();
     results.push(expect_window(&probe, t, NOTEPAD, "new", |doc, e, u| {
         doc.is_none() && !e && u
     }));
@@ -375,6 +385,7 @@ fn e2e_2_document_state() {
 
     for app in [WORD, EXCEL, POWERPOINT] {
         guard.check();
+        let t = Instant::now();
         let Some(mut o) = OfficeApp::start(app) else {
             results.push(format!(
                 "{app}: skipped (not installed, or the owner has it open)"
@@ -382,7 +393,6 @@ fn e2e_2_document_state() {
             continue;
         };
         assert!(ui::activate(o.hwnd), "{app} never came to the front");
-        let t = Instant::now();
         results.push(expect_window(&probe, t, app, "new", |doc, e, u| {
             doc.is_none() && !e && u
         }));
@@ -396,7 +406,8 @@ fn e2e_2_document_state() {
         let path = s.0.join(format!("e2e saved.{ext}"));
         let t = Instant::now();
         o.save_as(&path);
-        let want = path.display().to_string();
+        // As stored: the scratch folder's `<pid>-<ms>` may be masked as a number.
+        let want = kudu_core::privacy::redact(&path.display().to_string()).into_owned();
         results.push(expect_window(&probe, t, app, "saved", |doc, e, u| {
             doc == Some(want.as_str()) && !e && !u
         }));
@@ -573,10 +584,14 @@ fn e2e_5_redaction_live() {
         let path = s.0.join(format!("{name}.docx"));
         let t = Instant::now();
         w.save_as(&path);
-        let want =
-            s.0.join("report [email] [number].docx")
+        // The scratch folder's own name (`<pid>-<ms>`) can be a long enough digit run to be
+        // masked too: the whole path goes through the same redaction.
+        let want = kudu_core::privacy::redact(
+            &s.0.join("report [email] [number].docx")
                 .display()
-                .to_string();
+                .to_string(),
+        )
+        .into_owned();
         expect_window(&probe, t, WORD, "saved", |doc, _, _| {
             doc == Some(want.as_str())
         });
@@ -1089,7 +1104,18 @@ fn budget_workload() {
     let editor = TestWindow::start(&s.0, NOTEPAD, &["--editor", "Notepad"]);
     let other = TestWindow::start(&s.0, "e2e-other.exe", &["--title", "e2e other window"]);
     let explorer = ExplorerWindow::open(&folder);
-    let edge = edge_exe().map(|e| TestBrowser::start(&e, &s.0.join("edge"), &page, &[]));
+    // Windows the caller opened and owns (scripts\other-apps-windows.ps1 passes its measured
+    // Edge): switched to like the rest, never closed here, and they stand in for our own Edge.
+    let theirs: Vec<isize> = std::env::var(kudu_brand::env_var("WORKLOAD_HWNDS"))
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|h| h.trim().parse().ok())
+        .collect();
+    let edge = if theirs.is_empty() {
+        edge_exe().map(|e| TestBrowser::start(&e, &s.0.join("edge"), &page, &[]))
+    } else {
+        None
+    };
     let mut ring: Vec<isize> = vec![editor.hwnd, other.hwnd];
     if let Some(x) = &explorer {
         ring.push(x.hwnd);
@@ -1097,6 +1123,14 @@ fn budget_workload() {
     if let Some(b) = &edge {
         ring.push(b.hwnd);
     }
+    ring.extend(&theirs);
+    eprintln!(
+        "workload: {} windows (Explorer {}, our Edge {}, the caller's {})",
+        ring.len(),
+        explorer.is_some(),
+        edge.is_some(),
+        theirs.len()
+    );
     let (mut switches, mut typed) = (0u64, 0u64);
     let mut i = 0usize;
     while Instant::now() < end {

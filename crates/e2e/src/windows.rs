@@ -536,8 +536,32 @@ pub mod ui {
         unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
     }
 
+    /// Where the tests remember their own input across processes: each test is its own process,
+    /// and Windows' last-input time counts the keys a test sent, so without this the next test
+    /// would see the laptop "used 0 s ago". Two tick counts: the last real input before the
+    /// tests' own, and the tests' last input.
+    pub fn ledger() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("{}-e2e-input.txt", kudu_brand::BIN))
+    }
+
+    fn read_ledger() -> Option<(u32, u32)> {
+        let s = std::fs::read_to_string(ledger()).ok()?;
+        let mut it = s.split_whitespace().map(|n| n.parse::<u32>().ok());
+        Some((it.next()??, it.next()??))
+    }
+
+    /// The tick count of the last input a person made: Windows' last input, unless that was the
+    /// tests' own, in which case the real input recorded before it.
+    pub fn last_real_input_tick() -> u32 {
+        let last = last_input_tick();
+        match read_ledger() {
+            Some((real, ours)) if ours == last => real,
+            _ => last,
+        }
+    }
+
     pub fn idle_secs() -> f64 {
-        tick().wrapping_sub(last_input_tick()) as f64 / 1000.0
+        tick().wrapping_sub(last_real_input_tick()) as f64 / 1000.0
     }
 
     /// How long the laptop must have been left alone before a UI test starts: 10 minutes, or
@@ -709,10 +733,13 @@ pub mod ui {
     }
 
     fn send(inputs: &[INPUT]) {
+        let real = last_real_input_tick();
         unsafe {
             SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
         }
-        OURS.store(last_input_tick(), Ordering::SeqCst);
+        let ours = last_input_tick();
+        OURS.store(ours, Ordering::SeqCst);
+        let _ = std::fs::write(ledger(), format!("{real} {ours}"));
     }
 
     fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {

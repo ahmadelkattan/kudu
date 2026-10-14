@@ -1,14 +1,15 @@
 # The daemon's budget on this Windows PC, measured from outside.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\budget-windows.ps1 [-Minutes 60] [-QuietMinutes 15]
+#   powershell -ExecutionPolicy Bypass -File scripts\budget-windows.ps1 [-Minutes 60] [-QuietMinutes 15] [-IdleS 600]
 #
 # Installs the release build as a login item under a test label, on a scratch store with its
 # key in Credential Manager (a test account), so it runs exactly as installed: under its
 # supervisor, with no window. Then for -Minutes it samples the daemon once a second with the
 # budget harness, while the workload test switches apps for all but the last -QuietMinutes
-# (only if nobody uses the PC and no screen saver has the screen; otherwise the hour is idle).
+# (only if nobody has used the PC for -IdleS seconds and no screen saver has the screen; otherwise
+# the hour is idle).
 # At the end it uninstalls, wipes the store and the key, and removes the scratch folder.
-param([int]$Minutes = 60, [int]$QuietMinutes = 15)
+param([int]$Minutes = 60, [int]$QuietMinutes = 15, [int]$IdleS = 0)
 
 # Native tools write progress to stderr, which Windows PowerShell 5.1 turns into errors under
 # "Stop": exit codes are checked instead.
@@ -35,6 +36,7 @@ function Cleanup {
     & $exe @common uninstall --label $label | Out-Host
     & $exe @common wipe --yes | Out-Host
     Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+    Remove-Item -Force (Join-Path $env:TEMP "$($names.BIN)-e2e-input.txt") -ErrorAction SilentlyContinue
 }
 
 try {
@@ -49,6 +51,7 @@ try {
     $switchS = [Math]::Max(0, ($Minutes - $QuietMinutes) * 60)
     Set-Item -Path ("env:" + $names.ENV_PREFIX + "BUDGET_SWITCH_S") -Value $switchS
     Set-Item -Path ("env:" + $names.ENV_PREFIX + "E2E_BIN") -Value $exe
+    if ($IdleS -gt 0) { Set-Item -Path ("env:" + $names.ENV_PREFIX + "E2E_IDLE_S") -Value $IdleS }
     $workload = Start-Process -FilePath cargo -ArgumentList @(
         "test", "-q", "--locked", "-p", "kudu-e2e", "--test", "windows", "--",
         "--ignored", "--exact", "budget_workload", "--nocapture"
