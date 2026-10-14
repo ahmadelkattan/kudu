@@ -1,10 +1,15 @@
-# solo (mpire for individuals) — market scan summary (updated 13 Oct 2026)
+# Kudu (codename solo; mpire for individuals): market scan summary (updated 14 Oct 2026)
 
-Full doc (Claude Doc): https://claude.ai/code/artifact/9ef41aff-6636-4c28-ba75-52e894d2da40
-Build plan: `claude/SOLO_BUILD_PLAN.md` · first session: `claude/SOLO_BUILD_I1_FOUNDATIONS_PROMPT.md`
+- Full doc (Claude Doc): https://claude.ai/code/artifact/9ef41aff-6636-4c28-ba75-52e894d2da40
+- Build plan: `claude/SOLO_BUILD_PLAN.md`
+- Next session: `claude/SOLO_BUILD_R1_KUDU_RENAME_PROMPT.md`
 
-## Decisions (Ahmad, 13 Oct 2026)
-- Launches as its own individual sub-brand; merging with mpire can come later. No brand tension. Codename `solo` (repo `~/solo`) until named.
+## Decisions (Ahmad, 13–14 Oct 2026)
+- Launches as its own individual sub-brand; merging with mpire can come later. No brand tension.
+- **Name: Kudu**, at yourkudu.com (14 Oct).
+  - The company name can be anything, for example mpireapp, with mpire and Kudu as its products.
+  - The GitHub repo is `kudu`; the Mac folder keeps the codename `solo`.
+  - The name check was kept light on purpose; see the Naming section of the plan.
 - First public release must be a real downloadable agent that already does the v1 features. No marketing before it works (calendar archetype page goes live on launch day, not as a teaser).
 - Mac first, but Windows must not be late (most customers are on Windows) → shared Rust core, Windows in closed beta before public launch, launch both together. A real Windows laptop is available for testing.
 - Build starts on the current Mac (Monterey, 8 GB) with the llama.cpp local-model path (also the Windows path); a new MacBook Pro arrives 30 Oct for Apple's built-in model. The old Mac stays the worst-case budget test machine.
