@@ -1,5 +1,7 @@
 //! Where everything lives. The database decides the data directory; the socket and the lock
-//! file sit beside it, so a second store (tests, `--db`) gets its own daemon and socket.
+//! file sit beside it, so a second store (tests, `--db`) gets its own daemon and socket. On
+//! Windows the socket is a named pipe (machine-wide names), named for the user and the store
+//! (`crate::win::pipe_name_for`).
 
 use kudu_brand::{Names, ACTIVE};
 use std::io;
@@ -24,8 +26,12 @@ impl Paths {
             .map(Path::to_path_buf)
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| PathBuf::from("."));
+        #[cfg(windows)]
+        let socket = PathBuf::from(windows_pipe(db));
+        #[cfg(not(windows))]
+        let socket = dir.join(SOCKET_FILE);
         Paths {
-            socket: dir.join(SOCKET_FILE),
+            socket,
             lock: dir.join(LOCK_FILE),
             db: db.to_path_buf(),
             dir,
@@ -60,6 +66,28 @@ impl Paths {
     pub fn socket_path_fits(&self) -> bool {
         self.socket.as_os_str().len() <= MAX_SOCKET_PATH
     }
+}
+
+/// The named pipe for the store at `db`: for this user, and for this store unless it is the
+/// default one.
+#[cfg(windows)]
+pub fn windows_pipe(db: &Path) -> String {
+    let sid = crate::win::user_sid().unwrap_or_else(|_| "unknown-user".into());
+    let default = default_db().ok();
+    crate::win::pipe_name_for(db, default.as_deref(), &sid)
+}
+
+/// `%LOCALAPPDATA%`: machine-local, never roamed.
+pub fn local_app_data() -> io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))
+}
+
+/// Where `install` puts the binary on Windows: `%LOCALAPPDATA%\Programs\<folder>`, so the login
+/// item never runs a build output that the next build would need to overwrite.
+pub fn windows_install_dir(names: &Names) -> io::Result<PathBuf> {
+    Ok(local_app_data()?.join("Programs").join(names.folder))
 }
 
 pub fn home() -> io::Result<PathBuf> {
@@ -116,9 +144,13 @@ pub fn default_db() -> io::Result<PathBuf> {
     Ok(data_dir(&ACTIVE)?.join(DB_FILE))
 }
 
-/// The daemon's log, written by launchd from its stderr: [`LOG_FILE`] in
-/// `~/Library/Logs/<folder>`. It holds operational messages only, never captured data.
+/// The daemon's log, written from its stderr (by launchd on macOS, by the supervisor on
+/// Windows): [`LOG_FILE`] in `~/Library/Logs/<folder>` on macOS, in `%LOCALAPPDATA%\<folder>` on
+/// Windows. It holds operational messages only, never captured data.
 pub fn default_log() -> io::Result<PathBuf> {
+    if cfg!(windows) {
+        return Ok(local_app_data()?.join(ACTIVE.folder).join(LOG_FILE));
+    }
     Ok(macos_log_dir(&home()?, ACTIVE.folder).join(LOG_FILE))
 }
 
@@ -130,12 +162,19 @@ mod tests {
     fn socket_and_lock_sit_beside_the_database() {
         let p = Paths::for_db(&Path::new("/x/y").join(DB_FILE));
         assert_eq!(p.dir, Path::new("/x/y"));
+        #[cfg(not(windows))]
         assert_eq!(p.socket, Path::new("/x/y").join(SOCKET_FILE));
+        #[cfg(windows)]
+        assert!(p.socket.to_string_lossy().starts_with(r"\\.\pipe\"));
         assert_eq!(p.lock, Path::new("/x/y").join(LOCK_FILE));
         assert_eq!(Paths::for_db(Path::new(DB_FILE)).dir, Path::new("."));
         assert!(p.socket_path_fits());
-        let long = Paths::for_db(&Path::new("/").join("d".repeat(120)).join(DB_FILE));
-        assert!(!long.socket_path_fits());
+        // A pipe's name doesn't grow with the folder; a Unix socket's path does.
+        #[cfg(not(windows))]
+        {
+            let long = Paths::for_db(&Path::new("/").join("d".repeat(120)).join(DB_FILE));
+            assert!(!long.socket_path_fits());
+        }
     }
 
     #[cfg(unix)]

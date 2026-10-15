@@ -2,3 +2,12 @@
 # Every binary must run on macOS 12 Monterey; the C code (SQLCipher, OpenSSL) built by
 # build scripts otherwise targets the SDK's own macOS version.
 MACOSX_DEPLOYMENT_TARGET = "12.0"
+
+# The vendored OpenSSL's static library names a debug-info file (ossl_static.pdb) it doesn't
+# ship, so MSVC's linker prints LNK4099 for each of its objects; Rust reports linker output as
+# a warning, which `-D warnings` would turn into an error. Only that note is silenced.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/IGNORE:4099"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/IGNORE:4099"]

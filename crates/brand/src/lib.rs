@@ -61,6 +61,18 @@ impl Names {
     pub fn credential_target(&self, account: &str) -> String {
         format!("{}:{account}", self.bundle_id)
     }
+
+    /// The window class of the Windows watcher's message-only window (I3): tests find a
+    /// daemon's window by it and post lock and sleep messages to that window alone.
+    pub fn windows_window_class(&self) -> String {
+        format!("{}.watcher", self.bundle_id)
+    }
+
+    /// The value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts the
+    /// daemon at sign-in (I3).
+    pub const fn windows_run_value(&self) -> &'static str {
+        self.bundle_id
+    }
 }
 
 /// The dev build: what runs on the developer's Macs until the alpha.
@@ -157,6 +169,7 @@ pub fn all() -> Vec<(String, String)> {
         add("signing_identity", n.signing_identity.into());
         add("windows_pipe(user)", n.windows_pipe("user"));
         add("credential_target(default)", n.credential_target("default"));
+        add("windows_window_class", n.windows_window_class());
     }
     for (name, value) in [
         ("BIN", BIN),

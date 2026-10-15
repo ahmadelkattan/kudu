@@ -1,6 +1,7 @@
 //! From what Accessibility says about a focused window to a [`WindowObs`]: the document's path,
-//! and whether it is edited or untitled. Pure, so each app's signals are unit-tested here and
-//! recorded in `docs/MACOS_SIGNALS.md`.
+//! and whether it is edited or untitled, with the macOS rules. Pure, so each app's signals are
+//! unit-tested here and recorded in `docs/MACOS_SIGNALS.md`. Windows has its own rules
+//! (`kudu-capture-windows`, `docs/WINDOWS_SIGNALS.md`) over the same [`WindowSnapshot`].
 
 use kudu_capture::WindowObs;
 use serde::Serialize;
@@ -17,6 +18,12 @@ pub struct WindowSnapshot {
     pub close_button_edited: Option<bool>,
     /// `AXEdited` on the window itself; a few apps expose it there.
     pub window_edited: Option<bool>,
+    /// The app's own object model says the document has unsaved changes (Windows: Office's
+    /// `Saved` through COM, negated). Unused on macOS.
+    pub app_edited: Option<bool>,
+    /// The app's own object model says the document was never saved (Windows: Office's
+    /// `Path` is empty). Unused on macOS.
+    pub app_untitled: Option<bool>,
 }
 
 /// The system's words for "Untitled" and "Edited", in each of the user's languages, read from
@@ -239,7 +246,7 @@ mod tests {
             title: Some(title.into()),
             document: doc.map(Into::into),
             close_button_edited: close,
-            window_edited: None,
+            ..Default::default()
         }
     }
 

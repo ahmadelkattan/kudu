@@ -1,6 +1,7 @@
-//! One daemon per store: an exclusive `flock` on `daemon.lock` beside the database, held for the
-//! daemon's lifetime. The CLI takes the same lock while it opens the store directly, so the two
-//! never write at once. The OS drops the lock when the process dies, even on `kill -9`.
+//! One daemon per store: an exclusive lock on `daemon.lock` beside the database (`flock` on Unix,
+//! `LockFileEx` on Windows), held for the daemon's lifetime. The CLI takes the same lock while it
+//! opens the store directly, so the two never write at once. The OS drops the lock when the
+//! process dies, even on `kill -9` or `taskkill /F`.
 
 use std::fs::File;
 use std::io;
@@ -29,10 +30,16 @@ pub fn try_lock(path: &Path) -> io::Result<Option<StoreLock>> {
             return Err(err);
         }
     }
+    #[cfg(windows)]
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+    }
     Ok(Some(StoreLock { _file: file }))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -182,6 +182,7 @@ impl Ax {
             document: copy_string(&window, "AXDocument"),
             close_button_edited,
             window_edited: copy_bool(&window, "AXEdited"),
+            ..Default::default()
         };
         self.follow_window(app.pid, window);
         WindowRead::Window(snap)

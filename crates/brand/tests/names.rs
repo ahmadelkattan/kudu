@@ -326,9 +326,10 @@ fn spelled_name(text: &str, ids: &[String], script: bool) -> Option<String> {
         if ids.iter().any(|id| id == token) {
             continue;
         }
+        // `target/<profile>/kudu`, or `target\<profile>\kudu` in a PowerShell script.
+        let before = text[..start].replace('\\', "/");
         let bootstrap = token == kudu_brand::BIN
-            && (text[..start].ends_with("target/debug/")
-                || text[..start].ends_with("target/release/"));
+            && (before.ends_with("target/debug/") || before.ends_with("target/release/"));
         if script && bootstrap {
             continue;
         }
@@ -541,6 +542,15 @@ fn the_scanners_catch_names_and_let_identifiers_through() {
         spelled_name(&boot, &ids, false).is_some(),
         "only scripts bootstrap"
     );
+    // PowerShell's paths, with backslashes.
+    let ps = format!("$names = & \"$root\\target\\debug\\{bin}.exe\" brand --json");
+    assert_eq!(spelled_name(&ps, &ids, true), None);
+    for bad in [
+        format!("& \"$root\\bin\\{bin}.exe\" status"),
+        format!("$env:{}DB = 'x'", kudu_brand::ENV_PREFIX),
+    ] {
+        assert!(spelled_name(&bad, &ids, true).is_some(), "{bad} not caught");
+    }
 
     // The old name, in every form, and not inside other words.
     let old = old_name();

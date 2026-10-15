@@ -4,7 +4,9 @@ members = [
     "crates/brand",
     "crates/core",
     "crates/capture",
+    "crates/watcher",
     "crates/capture-macos",
+    "crates/capture-windows",
     "crates/fixtures",
     "crates/budget",
     "crates/cli",
@@ -26,6 +28,8 @@ kudu-capture = { path = "crates/capture" }
 kudu-core = { path = "crates/core" }
 kudu-fixtures = { path = "crates/fixtures" }
 kudu-capture-macos = { path = "crates/capture-macos" }
+kudu-capture-windows = { path = "crates/capture-windows" }
+kudu-watcher = { path = "crates/watcher" }
 kudu-daemon = { path = "crates/daemon" }
 kudu-testkit = { path = "crates/testkit" }
 serde = { version = "1", features = ["derive"] }

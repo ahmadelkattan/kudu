@@ -21,7 +21,6 @@ use kudu_core::Ms;
 use kudu_daemon::lock::{self, StoreLock};
 use kudu_daemon::paths::{self, Paths};
 use kudu_daemon::proto::SettingsReport;
-#[cfg(unix)]
 use kudu_daemon::proto::{Request, Response, StatusReport};
 use kudu_fixtures::{week, PersonaId, Settings, Week, DEFAULT_SEED};
 use std::error::Error;
@@ -66,8 +65,13 @@ enum Command {
         /// Flush interval in milliseconds (default 5000).
         #[arg(long, hide = true, default_value_t = 5000)]
         flush_every_ms: i64,
+        /// Windows: run the daemon as a child with no window, and start it again if it dies
+        /// (the login item runs this).
+        #[arg(long, hide = true)]
+        supervise: bool,
     },
-    /// Install the daemon as a login item (a LaunchAgent) and start it.
+    /// Install the daemon as a login item (a LaunchAgent on macOS, a Run entry on Windows) and
+    /// start it.
     Install {
         #[arg(long, hide = true, default_value = ACTIVE.launchd_label())]
         label: String,
@@ -214,7 +218,6 @@ enum Command {
 fn main() {
     // Files this binary creates (the database and its WAL, exports) are readable by the user
     // only.
-    #[cfg(unix)]
     kudu_daemon::run::private_umask();
     if let Err(e) = run() {
         eprintln!("error: {e}");
@@ -228,7 +231,8 @@ fn run() -> CliResult<()> {
         Command::Daemon {
             test_notifications,
             flush_every_ms,
-        } => cmd_daemon(&cli, *test_notifications, *flush_every_ms),
+            supervise,
+        } => cmd_daemon(&cli, *test_notifications, *flush_every_ms, *supervise),
         Command::Install {
             label,
             allow_unbundled,
@@ -241,7 +245,7 @@ fn run() -> CliResult<()> {
             log.clone(),
             *test_notifications,
         ),
-        Command::Uninstall { label } => cmd_uninstall(label),
+        Command::Uninstall { label } => cmd_uninstall(&cli, label),
         Command::Probe { all, json, seconds } => cmd_probe(&cli, *all, *json, *seconds),
         Command::Ingest { persona, seed } => cmd_ingest(&cli, persona, *seed),
         Command::Fixture { persona, seed, out } => cmd_fixture(persona, *seed, out.clone()),
@@ -312,7 +316,6 @@ struct Direct {
 
 /// How a command reaches the data: through the daemon, or directly.
 enum Access {
-    #[cfg(unix)]
     Daemon(kudu_daemon::client::Client),
     Direct(Box<Direct>),
 }
@@ -331,13 +334,11 @@ fn open_direct(cli: &Cli) -> CliResult<Direct> {
     Ok(Direct { store, _lock: lock })
 }
 
-#[cfg(unix)]
 fn daemon_client(cli: &Cli) -> CliResult<Option<kudu_daemon::client::Client>> {
     Ok(kudu_daemon::client::Client::connect(&store_paths(cli)?)?)
 }
 
 fn access(cli: &Cli) -> CliResult<Access> {
-    #[cfg(unix)]
     if let Some(c) = daemon_client(cli)? {
         return Ok(Access::Daemon(c));
     }
@@ -346,7 +347,6 @@ fn access(cli: &Cli) -> CliResult<Access> {
 
 /// Fixture commands write or read a store as fixtures; they never share one with a daemon.
 fn refuse_if_daemon(cli: &Cli, what: &str) -> CliResult<()> {
-    #[cfg(unix)]
     if daemon_client(cli)?.is_some() {
         return Err(format!(
             "a daemon is recording into this store; `{what}` works on a separate one (--db)"
@@ -357,7 +357,6 @@ fn refuse_if_daemon(cli: &Cli, what: &str) -> CliResult<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn call(client: &mut kudu_daemon::client::Client, req: Request) -> CliResult<serde_json::Value> {
     let resp: Response = client.request(&req)?;
     if resp.ok {
@@ -427,7 +426,13 @@ fn metrics_config_from(s: &Settings) -> MetricsConfig {
 // The daemon and its login item.
 
 #[cfg(unix)]
-fn cmd_daemon(cli: &Cli, test_notifications: bool, flush_every_ms: i64) -> CliResult<()> {
+fn cmd_daemon(
+    cli: &Cli,
+    test_notifications: bool,
+    flush_every_ms: i64,
+    _supervise: bool,
+) -> CliResult<()> {
+    // launchd keeps the daemon alive on macOS; `--supervise` is Windows' login item.
     kudu_daemon::run::run(kudu_daemon::run::DaemonOptions {
         db: db_path(cli)?,
         keys: key_provider(cli),
@@ -438,9 +443,72 @@ fn cmd_daemon(cli: &Cli, test_notifications: bool, flush_every_ms: i64) -> CliRe
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn cmd_daemon(_cli: &Cli, _t: bool, _f: i64) -> CliResult<()> {
-    Err("the daemon on this OS arrives in I3".into())
+/// The store options this run was given, to pass on to a daemon started from it.
+#[cfg(windows)]
+fn store_args(cli: &Cli) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(db) = &cli.db {
+        args.push("--db".into());
+        args.push(db.display().to_string());
+    }
+    if let Some(k) = &cli.dev_key_file {
+        args.push("--dev-key-file".into());
+        args.push(k.display().to_string());
+    }
+    if cli.keychain_account != "default" {
+        args.push("--keychain-account".into());
+        args.push(cli.keychain_account.clone());
+    }
+    args
+}
+
+/// Where the supervisor writes the daemon's output: the default log for the default store,
+/// beside the database for any other.
+#[cfg(windows)]
+fn daemon_log(cli: &Cli) -> CliResult<PathBuf> {
+    if cli.db.is_none() {
+        return Ok(paths::default_log()?);
+    }
+    Ok(store_paths(cli)?.dir.join(kudu_brand::LOG_FILE))
+}
+
+#[cfg(windows)]
+fn cmd_daemon(
+    cli: &Cli,
+    test_notifications: bool,
+    flush_every_ms: i64,
+    supervise: bool,
+) -> CliResult<()> {
+    if supervise {
+        let mut args = store_args(cli);
+        args.push("daemon".into());
+        if test_notifications {
+            args.push("--test-notifications".into());
+        }
+        if flush_every_ms != 5000 {
+            args.push("--flush-every-ms".into());
+            args.push(flush_every_ms.to_string());
+        }
+        let exe = std::env::current_exe()?;
+        if kudu_daemon::win::has_console_window() {
+            // Started from the Run key (or Explorer), with a console window of its own: start
+            // again with none, and let this one (and its window) go.
+            let mut again = args.clone();
+            again.push("--supervise".into());
+            kudu_daemon::winlogin::start(&exe, &again)?;
+            return Ok(());
+        }
+        kudu_daemon::run::supervise(exe, args, daemon_log(cli)?)?;
+        return Ok(());
+    }
+    kudu_daemon::run::run(kudu_daemon::run::DaemonOptions {
+        db: db_path(cli)?,
+        keys: key_provider(cli),
+        host: cli.host.clone(),
+        test_notifications,
+        flush_every_ms,
+    })?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -572,7 +640,68 @@ fn migrate_old_install(cli: &Cli) -> CliResult<Option<kudu_daemon::migrate::Repo
     Ok(report)
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: copies the binary to the install folder, reads or creates the key in Credential
+/// Manager, writes the login item (a value in HKCU's Run key) and starts the daemon under its
+/// supervisor. No admin rights and no dialog.
+#[cfg(windows)]
+fn cmd_install(
+    cli: &Cli,
+    label: &str,
+    _allow_unbundled: bool,
+    _log: Option<PathBuf>,
+    test_notifications: bool,
+) -> CliResult<()> {
+    use kudu_daemon::winlogin;
+    let paths = store_paths(cli)?;
+    paths.ensure_dir()?;
+    let keys = key_provider(cli);
+    let (_key, created) = kudu_core::key::load_or_create(keys.as_ref())?;
+    println!(
+        "key: {} in {}",
+        if created { "created" } else { "found" },
+        keys.describe()
+    );
+    // A daemon already running for this store (an older build, say) stops first, so its
+    // binary can be replaced.
+    if winlogin::stop_daemon(&paths, std::time::Duration::from_secs(20))? {
+        println!("stopped the daemon that was running");
+    }
+    let exe = winlogin::installed_exe(&ACTIVE, label)?;
+    winlogin::install_binary(&std::env::current_exe()?, &exe)?;
+    println!("binary: {}", exe.display());
+    let mut args = store_args(cli);
+    args.push("daemon".into());
+    if test_notifications {
+        args.push("--test-notifications".into());
+    }
+    args.push("--supervise".into());
+    let command = winlogin::login_command(&exe, &args);
+    kudu_daemon::win::set_run_value(label, &command)?;
+    println!(
+        "login item: HKCU\\{}\\{label} = {command}",
+        kudu_daemon::win::RUN_KEY
+    );
+    let pid = winlogin::start(&exe, &args)?;
+    println!("started the supervisor (pid {pid})");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(mut c) = kudu_daemon::client::Client::connect(&paths)? {
+            let st: StatusReport = serde_json::from_value(call(&mut c, Request::Status)?)?;
+            print_daemon_status(&st);
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "the daemon did not answer within 20 s; see its log at {}",
+                daemon_log(cli)?.display()
+            )
+            .into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn cmd_install(
     _cli: &Cli,
     _label: &str,
@@ -580,11 +709,11 @@ fn cmd_install(
     _log: Option<PathBuf>,
     _t: bool,
 ) -> CliResult<()> {
-    Err("the login item on this OS arrives in I3".into())
+    Err("there is no login item on this OS".into())
 }
 
 #[cfg(target_os = "macos")]
-fn cmd_uninstall(label: &str) -> CliResult<()> {
+fn cmd_uninstall(_cli: &Cli, label: &str) -> CliResult<()> {
     match kudu_daemon::launchd::uninstall(label)? {
         Some(p) => println!("stopped the daemon and removed {}", p.display()),
         None => println!("no login item {label} was installed"),
@@ -593,12 +722,60 @@ fn cmd_uninstall(label: &str) -> CliResult<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn cmd_uninstall(_label: &str) -> CliResult<()> {
-    Err("the login item on this OS arrives in I3".into())
+/// Windows: removes the login item, stops the daemon (it flushes first) and its supervisor,
+/// and removes the installed binary. The data and the key stay (`wipe` removes them).
+#[cfg(windows)]
+fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
+    use kudu_daemon::winlogin;
+    match kudu_daemon::win::delete_run_value(label)? {
+        true => println!("removed the login item {label}"),
+        false => println!("no login item {label} was installed"),
+    }
+    let paths = store_paths(cli)?;
+    if winlogin::stop_daemon(&paths, std::time::Duration::from_secs(20))? {
+        println!("stopped the daemon (it flushed first)");
+    }
+    let exe = winlogin::installed_exe(&ACTIVE, label)?;
+    let me = std::env::current_exe()?;
+    if exe.exists() {
+        // The supervisor exits once the daemon has; give it a moment to let go of the file.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match std::fs::remove_file(&exe) {
+                Ok(()) => {
+                    println!("removed {}", exe.display());
+                    // Its folder, and the install folder above a test label's, once empty.
+                    for dir in exe.ancestors().skip(1).take(2) {
+                        if dir.starts_with(paths::windows_install_dir(&ACTIVE)?) {
+                            let _ = std::fs::remove_dir(dir);
+                        }
+                    }
+                    break;
+                }
+                Err(_) if me.canonicalize().ok() == exe.canonicalize().ok() => {
+                    println!(
+                        "{} is running this command; delete it afterwards",
+                        exe.display()
+                    );
+                    break;
+                }
+                Err(e) if std::time::Instant::now() > deadline => {
+                    println!("could not remove {}: {e}", exe.display());
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            }
+        }
+    }
+    println!("your data is still there; `{BIN} wipe --yes` deletes it and its key");
+    Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(not(any(target_os = "macos", windows)))]
+fn cmd_uninstall(_cli: &Cli, _label: &str) -> CliResult<()> {
+    Err("there is no login item on this OS".into())
+}
+
 fn cmd_probe(cli: &Cli, all: bool, json: bool, seconds: Option<u64>) -> CliResult<()> {
     let Some(mut c) = daemon_client(cli)? else {
         return Err(format!(
@@ -642,11 +819,6 @@ fn cmd_probe(cli: &Cli, all: bool, json: bool, seconds: Option<u64>) -> CliResul
         }
         Err(e) => Err(e.into()),
     }
-}
-
-#[cfg(not(unix))]
-fn cmd_probe(_cli: &Cli, _all: bool, _json: bool, _s: Option<u64>) -> CliResult<()> {
-    Err("the daemon on this OS arrives in I3".into())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -779,7 +951,6 @@ fn cmd_metrics(
 ) -> CliResult<()> {
     let _ = week; // `--week` and no flags mean the same thing.
     let (m, tz): (Metrics, Box<dyn TimeZone>) = match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             let (from_ms, to_ms) = metrics_range(&LocalZone, None, day, from, to)?;
             let v = call(
@@ -810,7 +981,6 @@ fn cmd_metrics(
 
 fn cmd_timeline(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
     let (segs, tz): (Vec<Segment>, Box<dyn TimeZone>) = match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             let date = match day {
                 Some(d) => parse_day(&LocalZone, &d)?,
@@ -872,7 +1042,6 @@ fn cmd_delete(
     // Typed here: without the daemon's arm (Windows until I3) nothing else says what `into` makes.
     let (deleted, trimmed, split): (serde_json::Value, serde_json::Value, serde_json::Value) =
         match access(cli)? {
-            #[cfg(unix)]
             Access::Daemon(mut c) => {
                 let (from_ms, to_ms) = range(&LocalZone)?;
                 let v = call(&mut c, Request::Delete { from_ms, to_ms })?;
@@ -902,7 +1071,6 @@ fn cmd_export(cli: &Cli, out: Option<PathBuf>) -> CliResult<()> {
         None => Box::new(std::io::stdout()),
     };
     let count = match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             let v = call(&mut c, Request::Export)?;
             serde_json::to_writer_pretty(&mut sink, &v)?;
@@ -918,7 +1086,6 @@ fn cmd_wipe(cli: &Cli, yes: bool) -> CliResult<()> {
     if !yes {
         return Err("refusing to wipe without --yes (nothing was changed)".into());
     }
-    #[cfg(unix)]
     if let Some(mut c) = daemon_client(cli)? {
         let v = call(&mut c, Request::Wipe)?;
         println!(
@@ -952,7 +1119,6 @@ fn cmd_wipe(cli: &Cli, yes: bool) -> CliResult<()> {
 
 fn cmd_pause(cli: &Cli, minutes: Option<u64>) -> CliResult<()> {
     match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             call(&mut c, Request::Pause { minutes })?;
         }
@@ -972,7 +1138,6 @@ fn cmd_pause(cli: &Cli, minutes: Option<u64>) -> CliResult<()> {
 
 fn cmd_resume(cli: &Cli) -> CliResult<()> {
     match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             call(&mut c, Request::Resume)?;
         }
@@ -985,7 +1150,6 @@ fn cmd_resume(cli: &Cli) -> CliResult<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
     match then {
         Some(t) => format!("{:.1} s ago", (now - t) as f64 / 1000.0),
@@ -993,7 +1157,6 @@ fn fmt_ago(now: Ms, then: Option<Ms>) -> String {
     }
 }
 
-#[cfg(unix)]
 fn print_daemon_status(st: &StatusReport) {
     let up = (st.now_ms - st.started_ms) / 1000;
     println!(
@@ -1079,7 +1242,6 @@ fn print_daemon_status(st: &StatusReport) {
 }
 
 fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
-    #[cfg(unix)]
     if let Some(mut c) = daemon_client(cli)? {
         let v = call(&mut c, Request::Status)?;
         if json {
@@ -1159,6 +1321,13 @@ fn print_old_install() {
             );
         }
     }
+    // Windows: the login item, as the Run key holds it.
+    #[cfg(windows)]
+    match kudu_daemon::win::run_value(ACTIVE.windows_run_value()) {
+        Ok(Some(cmd)) => println!("login item: {cmd}"),
+        Ok(None) => println!("login item: none (`{BIN} install` adds it)"),
+        Err(_) => {}
+    }
 }
 
 fn print_settings(s: &SettingsReport) {
@@ -1206,7 +1375,6 @@ fn cmd_exclude(cli: &Cli, app: Option<String>, domain: Option<String>) -> CliRes
         }
     };
     let (apps, domains) = match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             let s: SettingsReport = serde_json::from_value(call(&mut c, Request::Settings)?)?;
             let (mut apps, mut domains) = (s.excluded_apps, s.excluded_domains);
@@ -1245,7 +1413,6 @@ fn cmd_retention(cli: &Cli, days: Option<u32>, off: bool) -> CliResult<()> {
         return Err("retention needs exactly one of --days N or --off".into());
     }
     match access(cli)? {
-        #[cfg(unix)]
         Access::Daemon(mut c) => {
             call(&mut c, Request::Retention { days })?;
         }
@@ -1264,7 +1431,6 @@ fn cmd_retention(cli: &Cli, days: Option<u32>, off: bool) -> CliResult<()> {
 fn cmd_prune(cli: &Cli) -> CliResult<()> {
     let report: Option<(serde_json::Value, serde_json::Value, serde_json::Value)> =
         match access(cli)? {
-            #[cfg(unix)]
             Access::Daemon(mut c) => {
                 let v = call(&mut c, Request::Prune)?;
                 v.get("deleted").map(|_| {

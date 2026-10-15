@@ -223,15 +223,38 @@ impl KeychainKeyProvider {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    /// The Windows Credential Manager target: this build's `credential_target(account)` from
+    /// the brand, or `<service>:<account>` for another service.
+    pub fn credential_target(&self) -> String {
+        if self.service == Self::SERVICE {
+            kudu_brand::ACTIVE.credential_target(&self.account)
+        } else {
+            format!("{}:{}", self.service, self.account)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn entry(&self) -> Result<keyring_core::Entry> {
         use keyring_core::api::CredentialStoreApi;
-        #[cfg(target_os = "macos")]
         let store = apple_native_keyring_store::keychain::Store::new().map_err(key_store_err)?;
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new().map_err(key_store_err)?;
         store
             .build(&self.service, &self.account, None)
+            .map_err(key_store_err)
+    }
+
+    /// A generic credential with an explicit target name, persisted on this machine only
+    /// (`Local`): the key never roams to another computer with a roaming profile.
+    #[cfg(target_os = "windows")]
+    fn entry(&self) -> Result<keyring_core::Entry> {
+        use keyring_core::api::CredentialStoreApi;
+        let store = windows_native_keyring_store::Store::new().map_err(key_store_err)?;
+        let target = self.credential_target();
+        let mods = std::collections::HashMap::from([
+            ("target", target.as_str()),
+            ("persistence", "Local"),
+        ]);
+        store
+            .build(&self.service, &self.account, Some(&mods))
             .map_err(key_store_err)
     }
 
@@ -281,6 +304,12 @@ impl KeyProvider for KeychainKeyProvider {
         }
     }
     fn describe(&self) -> String {
+        if cfg!(target_os = "windows") {
+            return format!(
+                "Windows Credential Manager (target {})",
+                self.credential_target()
+            );
+        }
         format!(
             "OS key store (service {}, account {})",
             self.service, self.account
@@ -311,6 +340,22 @@ mod tests {
         assert_eq!(a, b);
         p.delete().unwrap();
         assert!(p.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_credential_manager_target_is_the_brands() {
+        let k = KeychainKeyProvider::new("default");
+        assert_eq!(
+            k.credential_target(),
+            kudu_brand::ACTIVE.credential_target("default")
+        );
+        let other = KeychainKeyProvider::with_service("svc", "acct");
+        assert_eq!(other.credential_target(), "svc:acct");
+        if cfg!(target_os = "windows") {
+            assert!(k
+                .describe()
+                .contains(&kudu_brand::ACTIVE.credential_target("default")));
+        }
     }
 
     #[test]

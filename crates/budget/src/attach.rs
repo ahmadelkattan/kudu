@@ -6,8 +6,15 @@
 //! itself showing up in those numbers. Wakeups: `ri_interrupt_wkups` counts every time the
 //! process was woken by an interrupt (its timers); `ri_pkg_idle_wkups` counts the subset that
 //! woke the whole package from idle, the costliest kind. The headline is the first (the
-//! superset, so the stricter number); the second is reported beside it, never added to it. On other platforms we fall back to `sysinfo` (CPU time
-//! and RSS only); footprint and wakeups are reported as `null`.
+//! superset, so the stricter number); the second is reported beside it, never added to it.
+//!
+//! On Windows, everything is read as a normal user from a process of the same user: CPU time
+//! (`GetProcessTimes`), working set and private bytes (`GetProcessMemoryInfo`), write I/O
+//! (`GetProcessIoCounters`, which counts files and pipes alike) and the context switches summed
+//! over the process's threads (`NtQuerySystemInformation(SystemProcessInformation)`), the wakeup
+//! proxy there since interrupt wakeups need admin rights. The working set goes in the RSS
+//! fields; macOS footprint and wakeups are `null`. On other platforms we fall back to `sysinfo`
+//! (CPU time and RSS only); everything else is `null`.
 //!
 //!     kudu-budget --pid PID [--duration SECS (120)] [--interval SECS (1)] [--socket PATH]
 //!                 [--json FILE] [--label TEXT]
@@ -170,9 +177,35 @@ fn sqlite_pages(socket: &Path) -> Result<u64, String> {
         .ok_or_else(|| "no \"data.pages_written\" in the reply".to_string())
 }
 
-#[cfg(not(unix))]
+/// On Windows the daemon serves a named pipe and `socket` is the pipe name
+/// (`\\.\pipe\...`). A pipe opens like a file; there are no timeouts, so a daemon that never
+/// answers would block here.
+#[cfg(windows)]
+fn sqlite_pages(socket: &Path) -> Result<u64, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(socket)
+        .map_err(|e| e.to_string())?;
+    let reader = pipe.try_clone().map_err(|e| e.to_string())?;
+    pipe.write_all(b"{\"cmd\":\"status\"}\n")
+        .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(reader)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let reply: serde_json::Value = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
+    reply
+        .get("data")
+        .and_then(|d| d.get("pages_written"))
+        .and_then(|p| p.as_u64())
+        .ok_or_else(|| "no \"data.pages_written\" in the reply".to_string())
+}
+
+#[cfg(not(any(unix, windows)))]
 fn sqlite_pages(_socket: &Path) -> Result<u64, String> {
-    Err("the SQLite status socket is only supported on Unix".to_string())
+    Err("the SQLite status socket is only supported on Unix and Windows".to_string())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -187,6 +220,11 @@ struct RawSample {
     interrupt_wkups: Option<u64>,
     pkg_idle_wkups: Option<u64>,
     diskio_bytes: Option<u64>,
+    /// Windows only: private bytes (commit charge), beside the working set in `rss_bytes`.
+    private_bytes: Option<u64>,
+    /// Windows only: cumulative context switches of all the process's threads (a running total
+    /// that does not drop when a thread exits).
+    context_switches: Option<u64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -246,6 +284,8 @@ fn sample_process(pid: u32, duration: u64, interval: f64) -> (Vec<RawSample>, bo
             interrupt_wkups: Some(info.ri_interrupt_wkups),
             pkg_idle_wkups: Some(info.ri_pkg_idle_wkups),
             diskio_bytes: Some(info.ri_diskio_byteswritten),
+            private_bytes: None,
+            context_switches: None,
         });
         n += 1;
         if Instant::now().duration_since(start).as_secs_f64() >= duration as f64 {
@@ -255,7 +295,7 @@ fn sample_process(pid: u32, duration: u64, interval: f64) -> (Vec<RawSample>, bo
     (samples, ended_early)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn sample_process(pid: u32, duration: u64, interval: f64) -> (Vec<RawSample>, bool) {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate};
     let target = Pid::from_u32(pid);
@@ -284,6 +324,256 @@ fn sample_process(pid: u32, duration: u64, interval: f64) -> (Vec<RawSample>, bo
             interrupt_wkups: None,
             pkg_idle_wkups: None,
             diskio_bytes: None,
+            private_bytes: None,
+            context_switches: None,
+        });
+        n += 1;
+        if Instant::now().duration_since(start).as_secs_f64() >= duration as f64 {
+            break;
+        }
+    }
+    (samples, ended_early)
+}
+
+/// The Win32 calls behind Windows attach mode. All of them work as a normal user on a process of
+/// the same user (`PROCESS_QUERY_LIMITED_INFORMATION` is enough).
+#[cfg(windows)]
+mod win {
+    use std::collections::HashMap;
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STATUS_INFO_LENGTH_MISMATCH};
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, OpenProcess, IO_COUNTERS,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::System::WindowsProgramming::{
+        SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION,
+    };
+
+    /// `GetExitCodeProcess` reports this while the process is still running.
+    const STILL_ACTIVE: u32 = 259;
+
+    /// What one look at a live process yields, apart from context switches.
+    pub struct Counters {
+        pub cpu_ns: u64,
+        pub working_set: u64,
+        pub private_bytes: u64,
+        pub write_bytes: u64,
+    }
+
+    /// An open handle on the target, closed on drop.
+    pub struct Process {
+        handle: HANDLE,
+    }
+
+    impl Process {
+        pub fn open(pid: u32) -> Option<Process> {
+            let handle =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+            Some(Process { handle })
+        }
+
+        /// `None` once the process has exited (or any of the calls fails).
+        pub fn counters(&self) -> Option<Counters> {
+            unsafe {
+                let mut code = 0u32;
+                GetExitCodeProcess(self.handle, &mut code).ok()?;
+                if code != STILL_ACTIVE {
+                    return None;
+                }
+
+                let mut ignored = FILETIME::default();
+                let mut kernel = FILETIME::default();
+                let mut user = FILETIME::default();
+                GetProcessTimes(
+                    self.handle,
+                    &mut ignored,
+                    &mut ignored,
+                    &mut kernel,
+                    &mut user,
+                )
+                .ok()?;
+                // FILETIME counts 100 ns units.
+                let ticks =
+                    |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+
+                let mut mem = PROCESS_MEMORY_COUNTERS_EX {
+                    cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                    ..Default::default()
+                };
+                GetProcessMemoryInfo(
+                    self.handle,
+                    (&mut mem as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                    mem.cb,
+                )
+                .ok()?;
+
+                let mut io = IO_COUNTERS::default();
+                GetProcessIoCounters(self.handle, &mut io).ok()?;
+
+                Some(Counters {
+                    cpu_ns: (ticks(kernel) + ticks(user)) * 100,
+                    working_set: mem.WorkingSetSize as u64,
+                    private_bytes: mem.PrivateUsage as u64,
+                    write_bytes: io.WriteTransferCount,
+                })
+            }
+        }
+    }
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseHandle(self.handle) };
+        }
+    }
+
+    /// Sums the `ContextSwitches` of every thread of one process, from the system process list.
+    /// A thread that exits takes its counter with it, so the running total adds each thread's
+    /// increase since the last look rather than re-summing: it never goes down.
+    pub struct ContextSwitches {
+        /// `u64` so the buffer is 8-aligned, as the structs in it are.
+        buf: Vec<u64>,
+        last: HashMap<u32, u32>,
+        total: u64,
+    }
+
+    impl ContextSwitches {
+        pub fn new() -> ContextSwitches {
+            ContextSwitches {
+                buf: vec![0; (1 << 20) / 8],
+                last: HashMap::new(),
+                total: 0,
+            }
+        }
+
+        /// The running total after looking at `pid` now; `None` if the process list can't be
+        /// read or the process is not in it.
+        pub fn sample(&mut self, pid: u32) -> Option<u64> {
+            let threads = self.threads(pid)?;
+            let mut seen = HashMap::with_capacity(threads.len());
+            for (tid, count) in threads {
+                self.total += match self.last.get(&tid) {
+                    Some(&before) => u64::from(count.saturating_sub(before)),
+                    // The first look at the process counts everything (an arbitrary baseline,
+                    // only differences are used); a thread born since then counts in full.
+                    None => u64::from(count),
+                };
+                seen.insert(tid, count);
+            }
+            self.last = seen;
+            Some(self.total)
+        }
+
+        /// `(thread id, context switches)` for each thread of `pid`.
+        fn threads(&mut self, pid: u32) -> Option<Vec<(u32, u32)>> {
+            let mut returned = 0u32;
+            let mut attempts = 0;
+            loop {
+                let status = unsafe {
+                    NtQuerySystemInformation(
+                        SystemProcessInformation,
+                        self.buf.as_mut_ptr().cast(),
+                        (self.buf.len() * 8) as u32,
+                        &mut returned,
+                    )
+                };
+                if status == STATUS_INFO_LENGTH_MISMATCH {
+                    attempts += 1;
+                    if attempts > 8 {
+                        return None;
+                    }
+                    // The list can grow between calls: ask for some slack.
+                    let want = (returned as usize + (64 << 10)).div_ceil(8);
+                    self.buf.resize(want.max(self.buf.len() * 2), 0);
+                    continue;
+                }
+                if status.is_err() {
+                    return None;
+                }
+                break;
+            }
+
+            let base = self.buf.as_ptr().cast::<u8>();
+            let len = self.buf.len() * 8;
+            let proc_size = size_of::<SYSTEM_PROCESS_INFORMATION>();
+            let thread_size = size_of::<SYSTEM_THREAD_INFORMATION>();
+            let mut offset = 0usize;
+            loop {
+                if offset + proc_size > len {
+                    return None;
+                }
+                // SAFETY: bounds checked above; the kernel wrote a SYSTEM_PROCESS_INFORMATION
+                // here, and the read is unaligned-tolerant.
+                let info = unsafe {
+                    std::ptr::read_unaligned(base.add(offset).cast::<SYSTEM_PROCESS_INFORMATION>())
+                };
+                if info.UniqueProcessId.0 as usize == pid as usize {
+                    let first = offset + proc_size;
+                    let n = info.NumberOfThreads as usize;
+                    if first + n * thread_size > len {
+                        return None;
+                    }
+                    let mut out = Vec::with_capacity(n);
+                    for i in 0..n {
+                        // SAFETY: bounds checked above. The array of threads follows the
+                        // process struct; the crate's `Reserved3` is the thread's
+                        // `ContextSwitches` (it sits between BasePriority and ThreadState).
+                        let t = unsafe {
+                            std::ptr::read_unaligned(
+                                base.add(first + i * thread_size)
+                                    .cast::<SYSTEM_THREAD_INFORMATION>(),
+                            )
+                        };
+                        out.push((t.ClientId.UniqueThread.0 as usize as u32, t.Reserved3));
+                    }
+                    return Some(out);
+                }
+                if info.NextEntryOffset == 0 {
+                    return None;
+                }
+                offset += info.NextEntryOffset as usize;
+            }
+        }
+    }
+}
+
+/// Samples `pid` roughly every `interval` seconds for `duration` seconds (there is no warm-up:
+/// the first sample is taken immediately). Returns the samples and whether sampling stopped
+/// early because the process went away (or could not be opened at all).
+#[cfg(windows)]
+fn sample_process(pid: u32, duration: u64, interval: f64) -> (Vec<RawSample>, bool) {
+    let Some(process) = win::Process::open(pid) else {
+        return (Vec::new(), true);
+    };
+    let mut switches = win::ContextSwitches::new();
+    let start = Instant::now();
+    let mut samples = Vec::new();
+    let mut ended_early = false;
+    let mut n: u64 = 0;
+    loop {
+        let due = start + Duration::from_secs_f64(interval * n as f64);
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        let Some(c) = process.counters() else {
+            ended_early = true;
+            break;
+        };
+        samples.push(RawSample {
+            elapsed: Instant::now().duration_since(start),
+            cpu_ns: c.cpu_ns,
+            rss_bytes: c.working_set,
+            footprint_bytes: None,
+            interrupt_wkups: None,
+            pkg_idle_wkups: None,
+            diskio_bytes: Some(c.write_bytes),
+            private_bytes: Some(c.private_bytes),
+            context_switches: switches.sample(pid),
         });
         n += 1;
         if Instant::now().duration_since(start).as_secs_f64() >= duration as f64 {
@@ -340,6 +630,10 @@ struct Report {
     rss_p95_mb: f64,
     rss_max_mb: f64,
     footprint_max_mb: Option<f64>,
+    private_bytes_p50_mb: Option<f64>,
+    private_bytes_max_mb: Option<f64>,
+    context_switches_per_s: Option<f64>,
+    context_switches_p95_per_s: Option<f64>,
     wakeups_per_s: Option<f64>,
     interrupt_wakeups_per_s: Option<f64>,
     pkg_idle_wakeups_per_s: Option<f64>,
@@ -402,6 +696,23 @@ fn build_report(
                 .fold(0.0, f64::max)
         });
 
+    let private_mb = samples
+        .iter()
+        .map(|s| s.private_bytes)
+        .collect::<Option<Vec<_>>>()
+        .map(|bytes| sorted(bytes.into_iter().map(|b| b as f64 / 1_048_576.0).collect()));
+
+    // Windows' wakeup proxy: context switches, as a rate overall and its p95 over windows.
+    let context_switches = samples
+        .iter()
+        .map(|s| s.context_switches.map(|c| (s.elapsed.as_secs_f64(), c)))
+        .collect::<Option<Vec<(f64, u64)>>>()
+        .map(|points| {
+            let total = points[points.len() - 1].1.saturating_sub(points[0].1);
+            let windows = sorted(windowed_rate(&points, super::CPU_WINDOW_SECS as f64));
+            (total as f64 / total_wall_s, super::percentile(&windows, 95))
+        });
+
     let wakeups = match (
         first.interrupt_wkups,
         first.pkg_idle_wkups,
@@ -460,6 +771,12 @@ fn build_report(
         rss_p95_mb: super::percentile(&rss_mb, 95),
         rss_max_mb: rss_max,
         footprint_max_mb,
+        private_bytes_p50_mb: private_mb.as_ref().map(|v| super::percentile(v, 50)),
+        private_bytes_max_mb: private_mb
+            .as_ref()
+            .map(|v| v.last().copied().unwrap_or(0.0)),
+        context_switches_per_s: context_switches.map(|(r, _)| r),
+        context_switches_p95_per_s: context_switches.map(|(_, p)| p),
         wakeups_per_s: wakeups.map(|(i, _, _)| i),
         interrupt_wakeups_per_s: wakeups.map(|(i, _, _)| i),
         pkg_idle_wakeups_per_s: wakeups.map(|(_, p, _)| p),
@@ -502,10 +819,18 @@ fn print_report(r: &Report) {
         .footprint_max_mb
         .map(|v| format!("{v:.1} MB"))
         .unwrap_or_else(|| "n/a".to_string());
-    println!(
-        "  memory    RSS p50 {:.1} MB, p95 {:.1} MB, max {:.1} MB; footprint max {}   target < {} MB (promise < {} MB)",
-        r.rss_p50_mb, r.rss_p95_mb, r.rss_max_mb, footprint, r.target_rss_mb, r.promise_memory_mb,
-    );
+    // Private bytes are only read on Windows, where the RSS fields hold the working set.
+    if let (Some(p50), Some(max)) = (r.private_bytes_p50_mb, r.private_bytes_max_mb) {
+        println!(
+            "  memory    working set p50 {:.1} MB, p95 {:.1} MB, max {:.1} MB; private bytes p50 {:.1} MB, max {:.1} MB   target < {} MB (promise < {} MB)",
+            r.rss_p50_mb, r.rss_p95_mb, r.rss_max_mb, p50, max, r.target_rss_mb, r.promise_memory_mb,
+        );
+    } else {
+        println!(
+            "  memory    RSS p50 {:.1} MB, p95 {:.1} MB, max {:.1} MB; footprint max {}   target < {} MB (promise < {} MB)",
+            r.rss_p50_mb, r.rss_p95_mb, r.rss_max_mb, footprint, r.target_rss_mb, r.promise_memory_mb,
+        );
+    }
     match (
         r.wakeups_per_s,
         r.interrupt_wakeups_per_s,
@@ -516,10 +841,16 @@ fn print_report(r: &Report) {
             "  wakeups   {:.2}/s from interrupts (of which {:.2}/s woke the idle package); per {} s window p95 {:.2}/s   target < {}/s",
             w, p, super::CPU_WINDOW_SECS, p95, r.target_wakeups_per_s,
         ),
-        _ => println!(
-            "  wakeups   n/a (not available on this platform)   target < {}/s",
-            r.target_wakeups_per_s
-        ),
+        _ => match (r.context_switches_per_s, r.context_switches_p95_per_s) {
+            (Some(c), Some(p95)) => println!(
+                "  context switches  {:.1}/s (per {} s window p95 {:.1}/s), the wakeup proxy on Windows (no target: the {}/s wakeup target is for macOS interrupt wakeups)",
+                c, super::CPU_WINDOW_SECS, p95, r.target_wakeups_per_s,
+            ),
+            _ => println!(
+                "  wakeups   n/a (not available on this platform)   target < {}/s",
+                r.target_wakeups_per_s
+            ),
+        },
     }
     let pages = r
         .sqlite_pages_written
@@ -533,9 +864,15 @@ fn print_report(r: &Report) {
         .disk_written_kb_per_min
         .map(|d| format!("{d:.0} KB a minute"))
         .unwrap_or_else(|| "n/a".to_string());
+    // Windows counts every write I/O (files and pipes), not just physical disk writes.
+    let disk_label = if r.private_bytes_max_mb.is_some() {
+        "I/O writes"
+    } else {
+        "OS physical writes"
+    };
     println!(
-        "  writes    SQLite {} pages ({}); OS physical writes {}",
-        pages, pages_per_min, disk
+        "  writes    SQLite {} pages ({}); {} {}",
+        pages, pages_per_min, disk_label, disk
     );
     println!(
         "  verdict   internal targets {}; public promise {}",
@@ -615,5 +952,81 @@ mod macos_tests {
             "{:?}",
             report.wakeups_per_s
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn samples_self_process_under_load() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let burner = std::thread::spawn(move || {
+            let mut x: u64 = 1;
+            while !stop2.load(Ordering::Relaxed) {
+                x = x.wrapping_mul(2_654_435_761).wrapping_add(1);
+            }
+            x
+        });
+
+        let pid = std::process::id();
+        let (samples, ended_early) = sample_process(pid, 2, 0.5);
+        stop.store(true, Ordering::Relaxed);
+        let _ = burner.join();
+
+        assert!(!ended_early);
+        assert!(samples.len() >= 2, "{}", samples.len());
+        let report = build_report(
+            &samples,
+            ended_early,
+            pid,
+            0.5,
+            None,
+            None,
+            "test-os".into(),
+            std::env::consts::ARCH.into(),
+            "test-cpu".into(),
+            1,
+        );
+        assert!(report.cpu_avg_percent > 0.0, "{}", report.cpu_avg_percent);
+        assert!(report.rss_max_mb > 0.0, "{}", report.rss_max_mb);
+        assert!(
+            matches!(report.private_bytes_max_mb, Some(p) if p > 0.0),
+            "{:?}",
+            report.private_bytes_max_mb
+        );
+        assert!(
+            matches!(report.context_switches_per_s, Some(c) if c >= 0.0),
+            "{:?}",
+            report.context_switches_per_s
+        );
+        assert!(report.wakeups_per_s.is_none());
+        assert!(report.footprint_max_mb.is_none());
+        assert!(report.disk_written_kb_per_min.is_some());
+        print_report(&report);
+    }
+
+    #[test]
+    fn missing_pid_ends_early_with_no_samples() {
+        let (samples, ended_early) = sample_process(0xFFFF_FFF0, 2, 0.5);
+        assert!(samples.is_empty());
+        assert!(ended_early);
+    }
+
+    #[test]
+    fn exited_process_ends_early_with_no_samples() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .expect("spawn cmd");
+        let pid = child.id();
+        child.wait().unwrap();
+        let (samples, ended_early) = sample_process(pid, 2, 0.5);
+        assert!(samples.is_empty());
+        assert!(ended_early);
     }
 }

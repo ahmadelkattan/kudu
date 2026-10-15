@@ -361,6 +361,11 @@ impl Service {
         if let Request::Wipe = req {
             return self.wipe(now);
         }
+        if let Request::Shutdown = req {
+            // Only a server that can stop the process answers it (Windows); elsewhere a signal
+            // stops the daemon.
+            return Response::err("shutdown is not supported here; stop the login item instead");
+        }
         let Some(rec) = self.rec.as_mut() else {
             return Response::err(format!(
                 "the store is not open: {}",
@@ -370,7 +375,9 @@ impl Service {
         let host = self.cfg.host.clone();
         let result: kudu_core::Result<serde_json::Value> = (|| {
             Ok(match req {
-                Request::Status | Request::Wipe | Request::Probe { .. } => unreachable!(),
+                Request::Status | Request::Wipe | Request::Shutdown | Request::Probe { .. } => {
+                    unreachable!()
+                }
                 Request::Pause { minutes } => {
                     let until = minutes.map(|m| now + m as Ms * 60_000);
                     rec.pause(now, until)?;
@@ -487,6 +494,7 @@ impl Service {
             started_ms: self.started_ms,
             now_ms: now,
             db: self.cfg.paths.db.display().to_string(),
+            socket: Some(self.cfg.paths.socket.display().to_string()),
             key_store: self.cfg.keys.describe(),
             store_error: self.store_error.clone(),
             sqlcipher: self
