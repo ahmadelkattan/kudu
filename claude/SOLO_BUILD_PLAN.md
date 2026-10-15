@@ -1,6 +1,37 @@
 # Kudu (codename solo): build plan, v1 to closed alpha
 
 ## Status
+- **I2b is done (16 Oct): `win/i3b` is merged into `main` on the Mac**, not pushed yet. Commits: the CI
+  patch `bbd671f`, the merge `eb5be6d`, the fixes `14f59e5`.
+  - **Checks:** 183 tests pass and 75/75 mutations are caught. Budget: 0.040% of one core, 9.1 MB, 0.90
+    wakeups a second.
+  - **Sleep was recorded all along.** The "0:00" came from asking for the wrong day; the 14th shows 2 h 14 m
+    asleep.
+    - On a lid close, macOS sends sleep first and lock 1.5 s later; both orders are now tested.
+    - `kudu status` now tells a sleep gap from a late timer.
+    - A missed wake now ends at the next unlock.
+  - **Pulse and jitter hold on real data:** ticks every 1.0007 s, and one 6.7 s gap after a 5-hour sleep.
+  - **Focus without a document** now counts the same app and the same title, with the same 120 s rule.
+    Real days went from 0 focus blocks to 2 and 4.
+  - **The WAL stays under 512 KB**, and `kudu status` shows disk use.
+  - `scripts/dogfood-macos.sh` treats a day as ending at 05:00. The alias is fixed.
+  - **New finding (for I4's Part 0):** Claude Code's spinner in the Terminal tab title changes every second,
+    which stored about 850 events an hour (`kudu.db` went from 92 KB to 232 KB in a day). Title churn needs
+    normalising: strip spinner glyphs and fold title-only changes within the same app and document.
+  - **CI is blocked by GitHub billing** ("recent account payments have failed or your spending limit needs
+    to be increased"). Fix it, then push `main`.
+- **I3b is done (15–16 Oct) on `win/i3b`**, which includes I3.
+  - All ten Windows e2e tests pass, with app switches landing in 0–11 ms.
+  - Budget under a real workload (443 switches, typing, Edge open): 0.031% of one core, 13.7 MB working
+    set, 5.5 context switches a second.
+  - Edge isn't made heavier, and its accessibility mode stayed off.
+  - **A real bug was fixed:** `kudu install` hung any script capturing its output, because the supervisor
+    inherited the pipe.
+  - **Kudu Dev runs on the Windows laptop for the owner's normal use.** It survived two Windows Update
+    reboots through its login item.
+  - **Open:** there's no clean flush at Windows shutdown (up to about 5 s lost), and Office's share of the
+    budget is unmeasured.
+  - The remote real-day check is `scripts\realday-windows.ps1 -Day YYYY-MM-DD`; it prints totals only.
 - **Real day 1 on the Mac (14–15 Oct), from `docs/dogfood.md`:**
   - **Budget, live, end of day:** 0.053% of one core, 6.6 MB, 0.96 wakeups a second. Passes the targets
     and the promise.
@@ -32,7 +63,7 @@
     - The CI change is a patch (`docs/sessions/session_I3_ci_workflow.patch`), because the token lacks the
       workflow scope.
   - **Next:**
-    - **I2b on the Mac** (`claude/KUDU_BUILD_I2B_MAC_MERGE_FIXES_PROMPT.md`): verify and merge `win/i3`,
+    - **I2b on the Mac** (`claude/KUDU_BUILD_I2B_MAC_MERGE_FIXES_PROMPT.md`): verify and merge `win/i3b` (which holds I3 too),
       then fix what real day 1 showed (sleep, focus without a document, WAL size, a nightly dogfood
       script, the alias). It replaces M1.
     - **I3b on the laptop:** `claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`.
@@ -199,9 +230,10 @@ shared code.
 | ✅ I1 | **Foundations** (done 13 Oct, `docs/sessions/session_I1_foundations.md`) | workspace; event model with heartbeat merge (pulse 5 s, jitter 1 s); SQLCipher store with the key in the Keychain; exclusions, redaction (`[email]`, `[number]`), pause, delete, export, wipe and retention in the core; metrics (`docs/METRICS.md`); three persona weeks with independent answer keys and planted traps; the budget harness; CI on four targets; 23-mutation check | every persona matches its key; no planted secret anywhere, free space and WAL included; unreadable without the key; 100 kills, no lost batch; 0.052% CPU, 4.9 MB |
 | ✅ I2 | **Mac capture and the daemon** (done 13 Oct, `docs/sessions/session_I2_mac_capture.md`; the TextEdit/Preview e2e tests and the Accessibility share of the budget wait for the grant) | `crates/capture-macos`: frontmost app, focused window title, document path, edited/untitled flags (Accessibility, observers first), idle at 5 min (not during calls/video), lock, sleep, clock jumps; the daemon with a 5 s flush, a socket for the CLI, login item through a LaunchAgent, a dev app signed with a stable self-signed identity; probe; **browsers fail closed** (app time only, "page hidden") until I4; `docs/MACOS_SIGNALS.md`; budget with wakeups per second; a check that other apps aren't made heavier; planted e2e scripts. Part 0 fixed I1's Windows CI step | daemon under 0.5% of one core, 30 MB, 2 wakeups/s over 60 minutes; no planted browser title stored; real-day checklist written |
 | ✅ R1 | **Rename to Kudu** (done 14 Oct, `docs/sessions/session_R1_kudu_rename.md`) | `crates/brand` with every name (dev and release); crates and binary renamed to `kudu`; scripts, plist, CI and docs switched; `kudu install` migrates an existing Solo Dev install (agent, data, Keychain key) without losing data; `docs/BRAND.md`; Part 0 reads CI | no name outside the brand module and no `solo` left anywhere a person or machine sees it (tests); migration safe at every step; everything from I1 and I2 still passes; budget unchanged |
+| ✅ I2b | **Merge Windows and fix real day 1** (done 16 Oct, `docs/sessions/session_I2b_mac_merge_fixes.md`) | `win/i3b` merged; sleep order, the focus fallback, the WAL size, the dogfood script | 183 tests, 75/75 mutations; budget unchanged |
 | — | **Ahmad's first real day** (after R1) | `kudu install`, grant Accessibility to **Kudu Dev**, work normally, lock and sleep once, paste the day's budget and metrics into `docs/dogfood.md`; then the e2e tests that need the grant | the next Mac session starts by replaying this day to check the pulse and jitter assumptions |
 | ✅ I3 | **Windows capture** (done 15 Oct on `win/i3`; UI tests 1–5 left for I3b; `claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
-| I3b | **Windows UI tests and a real budget hour** (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
+| ✅ I3b | **Windows UI tests and a real budget hour** (done 16 Oct on `win/i3b`, `docs/sessions/session_I3b_windows_ui.md`) (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
 | I4 | **Browser extension** (Mac + Windows) | a Chrome/Edge/Brave/Arc extension (Manifest V3) → native messaging host (`com.yourkudu.kudu`) → the daemon: URL, title, domain and private flag from the browser itself; private windows dropped inside the extension; browser pages stop being "hidden" once the extension reports them; Safari noted for Phase C; AI tools' page titles and domains (never chat contents) and a local, updatable **tool registry** (`KUDU_TOOL_LAYER.md`) | tab activity lands on both OSes; a private window never does; the extension stays silent when the agent is off |
 
 ## Phase B — Understanding and the product
