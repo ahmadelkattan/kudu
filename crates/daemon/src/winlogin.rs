@@ -88,11 +88,8 @@ pub fn stop_daemon(paths: &Paths, limit: Duration) -> Result<bool, String> {
 /// Starts `exe daemon_args` (the supervisor) detached: no console, no window, outside the
 /// caller's job where allowed.
 pub fn start(exe: &Path, daemon_args: &[String]) -> Result<u32, String> {
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(daemon_args);
-    let child = win::spawn_detached(&mut cmd)
-        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    Ok(child.id())
+    win::spawn_detached(exe, daemon_args)
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))
 }
 
 #[cfg(test)]

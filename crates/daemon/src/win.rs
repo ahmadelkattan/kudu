@@ -369,39 +369,58 @@ pub const DETACHED_PROCESS: u32 = 0x0000_0008;
 pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
-/// Starts a process with no console and no window, outside the caller's job if the job allows
-/// it (a terminal's job may kill its children when the terminal closes).
-pub fn spawn_detached(cmd: &mut std::process::Command) -> io::Result<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    use windows::Win32::Foundation::{SetHandleInformation, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
-    use windows::Win32::System::Console::{
-        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+/// Starts `exe` with `args` with no console, no window and no standard handles, outside the
+/// caller's job if the job allows it (a terminal's job may kill its children when the terminal
+/// closes). Returns its pid.
+///
+/// It inherits no handle at all. `std::process::Command` always lets a child inherit every
+/// inheritable handle of its parent, and a long-lived supervisor holding one open breaks
+/// whoever waits for it to close: a script reading `install`'s output through a pipe (that pipe
+/// is inheritable in this process even when it isn't this process's own stdout) waited forever.
+pub fn spawn_detached(exe: &Path, args: &[String]) -> io::Result<u32> {
+    use windows::Win32::System::Threading::{
+        CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
     };
-    // A child inherits every inheritable handle of its parent: this process's own stdout and
-    // stderr (a pipe, when someone reads `install`'s output) would stay open in the long-lived
-    // supervisor, and whoever reads that pipe would wait for it to close forever.
-    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+    let app: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let line = command_line(exe, args);
+    let start = |flags: u32| -> io::Result<PROCESS_INFORMATION> {
+        // CreateProcessW may write into the command line: a fresh copy for each attempt.
+        let mut cmd: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut pi = PROCESS_INFORMATION::default();
         unsafe {
-            if let Ok(h) = GetStdHandle(which) {
-                if !h.is_invalid() {
-                    let _ = SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
-                }
-            }
+            CreateProcessW(
+                PCWSTR(app.as_ptr()),
+                Some(PWSTR(cmd.as_mut_ptr())),
+                None,
+                None,
+                false,
+                PROCESS_CREATION_FLAGS(flags),
+                None,
+                PCWSTR::null(),
+                &si,
+                &mut pi,
+            )
         }
-    }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
-    match cmd.spawn() {
-        Ok(c) => Ok(c),
+        .map_err(|_| io::Error::last_os_error())?;
+        Ok(pi)
+    };
+    let pi = match start(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB) {
+        Ok(pi) => pi,
         // The job doesn't allow breaking away: start inside it.
         Err(e) if e.raw_os_error() == Some(5) => {
-            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-            cmd.spawn()
+            start(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)?
         }
-        Err(e) => Err(e),
+        Err(e) => return Err(e),
+    };
+    unsafe {
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
     }
+    Ok(pi.dwProcessId)
 }
 
 /// Whether this process has a console window of its own (started from Explorer or the Run key

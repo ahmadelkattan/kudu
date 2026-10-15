@@ -875,6 +875,8 @@ fn e2e_7_taskkill_under_the_supervisor() {
 
 /// 7b. The real login item, with a test label: `install` copies the binary, writes the Run
 ///    value, creates the key in Credential Manager (a test account) and starts the supervisor;
+///    `install`'s output, read through a pipe from PowerShell, ends (the supervisor holds no
+///    handle of its caller's);
 ///    `taskkill /F` of the daemon is undone by the supervisor; `uninstall` removes the value,
 ///    stops the daemon and removes the copy; `wipe` removes the store and the key.
 #[test]
@@ -900,10 +902,44 @@ fn e2e_7b_install_and_uninstall_the_login_item() {
             ),
         )
     };
-    let (ok, text) = kudu(&["install", "--label", &label]);
+    // `install` as a script or a remote session runs it: through PowerShell, its output read
+    // through a pipe until the pipe closes. The supervisor it leaves running must not hold that
+    // pipe (it once inherited it, and the reader waited forever).
+    let q = |p: &str| format!("'{}'", p.replace('\'', "''"));
+    let script = format!(
+        "& {} --db {} --keychain-account {} install --label {} 2>&1 | ForEach-Object {{ \"$_\" }}; exit $LASTEXITCODE",
+        q(&kudu_bin().display().to_string()),
+        q(&s.db().display().to_string()),
+        q(&account),
+        q(&label)
+    );
+    let mut ps = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut pipe = ps.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut pipe, &mut text);
+        let _ = tx.send(text);
+    });
+    let read = rx.recv_timeout(Duration::from_secs(60));
+    if read.is_err() {
+        // PowerShell itself waits on the same pipe.
+        let _ = ps.kill();
+    }
+    let ok = ps.wait().unwrap().success();
     let cleanup = || {
         let _ = kudu(&["uninstall", "--label", &label]);
         let _ = kudu(&["wipe", "--yes"]);
+    };
+    let Ok(text) = read else {
+        cleanup();
+        panic!("install's output never closed: the supervisor holds the reader's pipe");
     };
     if !ok {
         cleanup();
