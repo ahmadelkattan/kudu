@@ -10,6 +10,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/brand.sh
+# The model sidecar first (I5): seconds once built, about 8 minutes the very first time
+# (llama.cpp). If it can't be built, Kudu still installs and classifies by rules only.
+scripts/build-model-sidecar.sh >/dev/null || echo "the model sidecar didn't build: rules only" >&2
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 APP=$(scripts/bundle-macos.sh "$STAGE" | tail -1)

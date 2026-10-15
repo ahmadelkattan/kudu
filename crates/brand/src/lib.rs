@@ -141,12 +141,20 @@ pub fn extension_brand_js() -> String {
     )
 }
 
+/// The model sidecar (I5): llama.cpp in its own process, beside the binary (in the app bundle,
+/// in `Contents/MacOS`).
+pub const MODEL_BIN: &str = "kudu-model";
+
 /// Every environment variable the product or its scripts read starts with this.
 pub const ENV_PREFIX: &str = "KUDU_";
 /// The database path, instead of the default.
 pub const ENV_DB: &str = "KUDU_DB";
 /// A plain-hex key file instead of the OS key store (development only).
 pub const ENV_DEV_KEY_FILE: &str = "KUDU_DEV_KEY_FILE";
+/// A model file to use instead of the downloaded one (development and tests, I5).
+pub const ENV_MODEL: &str = "KUDU_MODEL";
+/// The model sidecar to run instead of the one beside the binary (development and tests, I5).
+pub const ENV_MODEL_BIN: &str = "KUDU_MODEL_BIN";
 
 /// An environment variable's full name: `env_var("E2E_BIN")` is the prefix and `E2E_BIN`.
 pub fn env_var(name: &str) -> String {
@@ -209,6 +217,9 @@ pub fn all() -> Vec<(String, String)> {
         ("ENV_PREFIX", ENV_PREFIX),
         ("ENV_DB", ENV_DB),
         ("ENV_DEV_KEY_FILE", ENV_DEV_KEY_FILE),
+        ("MODEL_BIN", MODEL_BIN),
+        ("ENV_MODEL", ENV_MODEL),
+        ("ENV_MODEL_BIN", ENV_MODEL_BIN),
         ("TEST_NOTIFICATION_PREFIX", TEST_NOTIFICATION_PREFIX),
         ("TEST_SCREEN_LOCKED", TEST_SCREEN_LOCKED),
         ("TEST_SCREEN_UNLOCKED", TEST_SCREEN_UNLOCKED),
@@ -279,6 +290,9 @@ mod tests {
     fn env_vars_share_the_prefix() {
         assert!(ENV_DB.starts_with(ENV_PREFIX));
         assert!(ENV_DEV_KEY_FILE.starts_with(ENV_PREFIX));
+        assert!(ENV_MODEL.starts_with(ENV_PREFIX));
+        assert!(ENV_MODEL_BIN.starts_with(ENV_PREFIX));
+        assert!(MODEL_BIN.starts_with(BIN));
         assert_eq!(env_var("DB"), ENV_DB);
         assert!(TEST_SCREEN_LOCKED.starts_with(TEST_NOTIFICATION_PREFIX));
         assert!(TEST_SCREEN_UNLOCKED.starts_with(TEST_NOTIFICATION_PREFIX));

@@ -148,6 +148,56 @@ struct Slice {
     state: State,
 }
 
+/// The truth of every active span (`Week::truth`): Use steps only (idle and locked time is no
+/// one's), excluded content left out, first writer wins where a backward clock jump recorded
+/// the same wall time twice.
+pub(crate) fn truth_spans(tl: &Timeline, from_ms: i64) -> Vec<crate::TruthSpan> {
+    let mut raw: Vec<Interval<Option<crate::content::Truth>>> = Vec::new();
+    for seg in &tl.segs {
+        if seg.kind != SegKind::Use {
+            continue;
+        }
+        let content = &tl.contents[seg.content.unwrap()];
+        let excluded = content.window.app.is_excluded_app
+            || matches!(content.window.expect, Expect::Excluded)
+            || content
+                .browser
+                .as_ref()
+                .is_some_and(|b| matches!(b.expect, Expect::Excluded));
+        let wall_s = from_ms + seg.real_start + seg.offset;
+        let truth = if excluded {
+            None
+        } else {
+            Some(content.window.truth.unwrap_or_else(|| {
+                panic!(
+                    "content {:?} has no truth: every persona content says what it is",
+                    content.window.raw_title
+                )
+            }))
+        };
+        raw.push((wall_s, wall_s + seg.dur, truth));
+    }
+    let mut out: Vec<crate::TruthSpan> = Vec::new();
+    for (s, e, truth) in clean_first_writer_wins(raw) {
+        let Some(t) = truth else { continue };
+        let context = t.context.map(str::to_string);
+        match out.last_mut() {
+            Some(last)
+                if last.end_ms == s && last.context == context && last.activity == t.activity =>
+            {
+                last.end_ms = e
+            }
+            _ => out.push(crate::TruthSpan {
+                start_ms: s,
+                end_ms: e,
+                context,
+                activity: t.activity.to_string(),
+            }),
+        }
+    }
+    out
+}
+
 pub(crate) fn compute_key(
     tl: &Timeline,
     settings: &Settings,

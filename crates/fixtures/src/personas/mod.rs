@@ -18,6 +18,10 @@ pub(crate) struct Built {
     /// `(watcher name, browser's expected/stable app id)`, if this persona uses a browser
     /// bucket.
     pub(crate) browser_watcher: Option<(&'static str, &'static str)>,
+    /// The persona's true contexts: `(name, mode)` (I5).
+    pub(crate) contexts: Vec<(&'static str, &'static str)>,
+    /// Git checkouts on the persona's disk: `(root, remote id)` (I5).
+    pub(crate) repos: Vec<(&'static str, &'static str)>,
 }
 
 /// A window, optionally paired with the browser tab behind it (when the window is just the
@@ -41,6 +45,13 @@ impl ContentPair {
             window,
             browser: Some(browser),
         }
+    }
+
+    /// What this content truly is (I5's answer key): a context (`None`: none) and an activity
+    /// type.
+    pub(crate) fn truth(mut self, context: Option<&'static str>, activity: &'static str) -> Self {
+        self.window = self.window.truth(context, activity);
+        self
     }
 }
 

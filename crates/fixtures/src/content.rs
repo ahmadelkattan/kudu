@@ -98,6 +98,14 @@ impl Expect {
     }
 }
 
+/// What a stretch of this content truly was (I5): its context (`None`: no context) and its
+/// activity type. Written by hand per persona, never computed: the eval's answer key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Truth {
+    pub context: Option<&'static str>,
+    pub activity: &'static str,
+}
+
 /// A focused window, as a watcher would report it (raw), plus its expected stored shape.
 #[derive(Clone, Debug)]
 pub(crate) struct WindowContent {
@@ -111,6 +119,8 @@ pub(crate) struct WindowContent {
     pub expect: Expect,
     /// The title the core stores, written by hand when redaction changes the raw one.
     pub stored_title: Option<String>,
+    /// What this content truly is (for a browser window, what its tab is).
+    pub truth: Option<Truth>,
 }
 
 impl WindowContent {
@@ -125,12 +135,19 @@ impl WindowContent {
             private: false,
             expect,
             stored_title: None,
+            truth: None,
         }
     }
 
     /// The stored title, when redaction changes the raw one.
     pub(crate) fn stored_title(mut self, title: impl Into<String>) -> Self {
         self.stored_title = Some(title.into());
+        self
+    }
+
+    /// What this content truly is: a context (`None`: no context) and an activity type.
+    pub(crate) fn truth(mut self, context: Option<&'static str>, activity: &'static str) -> Self {
+        self.truth = Some(Truth { context, activity });
         self
     }
 

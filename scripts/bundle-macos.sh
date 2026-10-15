@@ -11,6 +11,9 @@
 # README). A dialog with nobody at the Mac would wait forever, so `auto` uses the identity only
 # when run from a terminal, and signs ad hoc otherwise (scripts, tests, unattended sessions).
 #
+# The model sidecar (I5, scripts/build-model-sidecar.sh) goes beside the binary when it has been
+# built; without it the bundle classifies by rules only. KUDU_BUNDLE_SIDECAR=no leaves it out.
+#
 # Prints the bundle's path on the last line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +28,13 @@ APP="$OUT/$BRAND_APP_BUNDLE"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp target/release/kudu "$APP/Contents/MacOS/$BRAND_BIN"
+SIDECAR="target/model/release/$BRAND_MODEL_BIN"
+if [ "$(brand_env BUNDLE_SIDECAR yes)" = yes ] && [ -x "$SIDECAR" ]; then
+    cp "$SIDECAR" "$APP/Contents/MacOS/$BRAND_MODEL_BIN"
+    echo "bundled the model sidecar ($BRAND_MODEL_BIN)" >&2
+else
+    echo "no model sidecar bundled (scripts/build-model-sidecar.sh builds it): rules only" >&2
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -60,9 +70,15 @@ if [ "$MODE" = auto ]; then
     if [ -t 0 ] && [ -t 2 ]; then MODE=identity; else MODE=adhoc; fi
 fi
 if [ "$MODE" = identity ] && security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
+    if [ -e "$APP/Contents/MacOS/$BRAND_MODEL_BIN" ]; then
+        codesign --force --sign "$IDENTITY" "$APP/Contents/MacOS/$BRAND_MODEL_BIN" >&2
+    fi
     codesign --force --sign "$IDENTITY" --identifier "$BRAND_BUNDLE_ID" "$APP" >&2
     echo "signed with \"$IDENTITY\": the Accessibility grant survives rebuilds" >&2
 else
+    if [ -e "$APP/Contents/MacOS/$BRAND_MODEL_BIN" ]; then
+        codesign --force --sign - "$APP/Contents/MacOS/$BRAND_MODEL_BIN" >&2
+    fi
     codesign --force --sign - --identifier "$BRAND_BUNDLE_ID" "$APP" >&2
     if [ "$MODE" = adhoc ]; then
         echo "signed ad hoc (${BRAND_ENV_PREFIX}SIGN=adhoc, or not run from a terminal)." >&2

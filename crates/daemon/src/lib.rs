@@ -4,6 +4,7 @@
 //! opens the store, and the CLI talks to it through the socket or pipe.
 
 pub mod browsers;
+pub mod contexts;
 pub mod host;
 pub mod lock;
 pub mod native_host;

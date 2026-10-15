@@ -9,11 +9,14 @@ members = [
     "crates/capture-windows",
     "crates/fixtures",
     "crates/budget",
+    "crates/classify",
     "crates/cli",
     "crates/daemon",
     "crates/testkit",
     "crates/e2e",
 ]
+# The model sidecar builds llama.cpp; it is its own workspace (scripts/build-model-sidecar.sh).
+exclude = ["crates/model"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +32,7 @@ kudu-core = { path = "crates/core" }
 kudu-fixtures = { path = "crates/fixtures" }
 kudu-capture-macos = { path = "crates/capture-macos" }
 kudu-capture-windows = { path = "crates/capture-windows" }
+kudu-classify = { path = "crates/classify" }
 kudu-watcher = { path = "crates/watcher" }
 kudu-daemon = { path = "crates/daemon" }
 kudu-testkit = { path = "crates/testkit" }

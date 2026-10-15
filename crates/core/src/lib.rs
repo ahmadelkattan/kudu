@@ -3,6 +3,7 @@
 //!
 //! The contract is written down in `docs/EVENTS.md` and `docs/METRICS.md`.
 
+pub mod contexts;
 pub mod error;
 pub mod heartbeat;
 pub mod key;

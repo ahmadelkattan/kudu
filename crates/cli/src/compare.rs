@@ -156,6 +156,9 @@ mod tests {
             longest_focus: None,
             per_context_ms: BTreeMap::new(),
             unassigned_ms: 0,
+            per_activity_ms: BTreeMap::new(),
+            untyped_ms: 0,
+            preferred_for: Vec::new(),
         };
         let k = AnswerKey {
             persona: "x".into(),

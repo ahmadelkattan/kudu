@@ -134,7 +134,31 @@ pub fn print_metrics(m: &Metrics, tz: &dyn TimeZone) {
     print_top("apps", &m.per_app_ms);
     print_top("docs", &m.per_doc_ms);
     print_top("domains", &m.per_domain_ms);
+    let mut contexts = m.per_context_ms.clone();
+    if m.unassigned_ms > 0 {
+        contexts.insert("(no context)".into(), m.unassigned_ms);
+    }
+    print_top("contexts", &contexts);
+    let mut activities = m.per_activity_ms.clone();
+    if m.untyped_ms > 0 {
+        activities.insert("(no type)".into(), m.untyped_ms);
+    }
+    print_top("activity types", &activities);
     print_heatmap(&m.active_by_hour);
+}
+
+/// The first "preferred for" table: time per tool, context and activity type (I5).
+pub fn print_preferred_for(rows: &[kudu_core::metrics::PreferredFor]) {
+    println!("\npreferred for (tool, context, activity type):");
+    for r in rows.iter().take(20) {
+        println!(
+            "  {:<24} {:<22} {:<14} {}",
+            r.tool,
+            r.context.as_deref().unwrap_or("-"),
+            r.activity.map(|a| a.as_str()).unwrap_or("-"),
+            fmt_hm(r.ms)
+        );
+    }
 }
 
 pub fn print_timeline(segs: &[Segment], tz: &dyn TimeZone) {

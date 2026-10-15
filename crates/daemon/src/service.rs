@@ -34,6 +34,45 @@ pub const SETTING_HOST: &str = "host";
 pub const SETTING_METRICS_CONFIG: &str = "metrics_config";
 
 pub const FLUSH_EVERY_MS: Ms = 5_000;
+/// The automatic batch job (I5) starts once the person has been idle this long …
+pub const AUTO_IDLE_MS: Ms = 10 * 60_000;
+/// … and at most this often.
+pub const AUTO_EVERY_MS: Ms = 60 * 60_000;
+
+/// The automatic batch job: the binary's `classify --auto`, started as its own process while
+/// the person is away, so the model never runs in the daemon (whose budget doesn't change). The
+/// job checks the power itself and exits at once on battery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoJob {
+    pub program: std::path::PathBuf,
+    pub args: Vec<String>,
+}
+
+impl AutoJob {
+    /// This binary's `classify --auto` for the store at `paths` (it reaches the store only
+    /// through this daemon's socket).
+    pub fn for_store(paths: &Paths) -> Option<AutoJob> {
+        Some(AutoJob {
+            program: std::env::current_exe().ok()?,
+            args: vec![
+                "--db".into(),
+                paths.db.display().to_string(),
+                "classify".into(),
+                "--auto".into(),
+            ],
+        })
+    }
+}
+
+#[derive(Default)]
+struct AutoState {
+    job: Option<AutoJob>,
+    /// Since when the person has been idle (the afk watcher's last change).
+    idle_since: Option<Ms>,
+    last_try: Option<Ms>,
+    child: Option<std::process::Child>,
+    started: u64,
+}
 pub const REOPEN_EVERY_MS: Ms = 60_000;
 /// The longest URL and title kept from the extension, in characters.
 pub const MAX_TAB_URL: usize = 4_000;
@@ -134,6 +173,7 @@ pub struct Service {
     probes: Vec<(Sender<ProbeEvent>, bool)>,
     browsers: BTreeMap<String, BrowserState>,
     test_frontmost: Option<String>,
+    auto: AutoState,
 }
 
 impl Service {
@@ -154,6 +194,7 @@ impl Service {
             probes: Vec::new(),
             browsers: BTreeMap::new(),
             test_frontmost: None,
+            auto: AutoState::default(),
             cfg: {
                 if cfg.flush_every_ms <= 0 {
                     cfg.flush_every_ms = FLUSH_EVERY_MS;
@@ -186,6 +227,57 @@ impl Service {
     /// extension's tab.
     pub fn set_test_frontmost(&mut self, app: Option<String>) {
         self.test_frontmost = app.map(|a| normalize_app_id(&a));
+    }
+
+    /// The automatic batch job to start while the person is away (I5); `None`: never.
+    pub fn set_auto_job(&mut self, job: Option<AutoJob>) {
+        self.auto.job = job;
+    }
+
+    /// How many automatic jobs this daemon has started.
+    pub fn auto_jobs_started(&self) -> u64 {
+        self.auto.started
+    }
+
+    /// Starts the automatic job when it is due: idle long enough, not paused, none running,
+    /// none tried within the hour. One cheap check a second, and nothing at all while active.
+    fn auto_job(&mut self, now: Ms) {
+        if let Some(child) = &mut self.auto.child {
+            match child.try_wait() {
+                Ok(None) => return,
+                _ => self.auto.child = None,
+            }
+        }
+        let (Some(job), Some(idle_since)) = (&self.auto.job, self.auto.idle_since) else {
+            return;
+        };
+        if now - idle_since < AUTO_IDLE_MS
+            || self.auto.last_try.is_some_and(|t| now - t < AUTO_EVERY_MS)
+        {
+            return;
+        }
+        self.auto.last_try = Some(now);
+        let Some(rec) = self.rec.as_ref() else { return };
+        if rec.paused().is_some() || !crate::contexts::model_enabled(rec.store()).unwrap_or(false) {
+            return;
+        }
+        let mut cmd = std::process::Command::new(&job.program);
+        cmd.args(&job.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        match cmd.spawn() {
+            Ok(child) => {
+                self.auto.child = Some(child);
+                self.auto.started += 1;
+            }
+            Err(e) => eprintln!("{BIN} daemon: cannot start the classification job: {e}"),
+        }
     }
 
     /// The app in front, as far as the browser extension's tab is concerned.
@@ -315,6 +407,7 @@ impl Service {
         if self.last_retention.is_none_or(|t| now - t >= DAY_MS) {
             self.retention(now);
         }
+        self.auto_job(now);
     }
 
     fn signal(&mut self, s: Signal) {
@@ -323,6 +416,19 @@ impl Service {
             // No store: nothing can be recorded, and nothing is kept in memory either.
             return;
         };
+        if let Signal::Heartbeat(Heartbeat {
+            ts,
+            obs: Observation::Afk { status },
+            ..
+        }) = &s
+        {
+            match status {
+                kudu_capture::AfkObs::Idle => {
+                    self.auto.idle_since.get_or_insert(*ts);
+                }
+                kudu_capture::AfkObs::Active => self.auto.idle_since = None,
+            }
+        }
         match &s {
             Signal::Heartbeat(hb) => match rec.heartbeat_traced(hb) {
                 Ok((outcome, data)) => {
@@ -639,6 +745,7 @@ impl Service {
                 },
                 Request::Settings => serde_json::to_value(settings(rec)?)
                     .map_err(|e| kudu_core::Error::Invalid(e.to_string()))?,
+                Request::Contexts(r) => crate::contexts::handle(rec.store_mut(), &host, r)?,
             })
         })();
         self.mirror_policy();
@@ -881,6 +988,73 @@ mod tests {
         assert!(s.handle(Msg::Quit(tx)).is_some());
         drop(rx);
         assert_eq!(s.pending(), 0);
+    }
+
+    fn afk(ts: Ms, status: kudu_capture::AfkObs) -> Msg {
+        Msg::Signal(Signal::Heartbeat(Heartbeat {
+            bucket: BucketRef::new(BucketKind::Afk, "w", "h"),
+            ts,
+            obs: Observation::Afk { status },
+        }))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_automatic_job_starts_after_ten_idle_minutes_at_most_hourly_never_paused() {
+        use kudu_capture::AfkObs;
+        let t = tempfile::tempdir().unwrap();
+        let ran = t.path().join("ran");
+        let mut s = service(t.path());
+        s.set_auto_job(Some(AutoJob {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), format!("echo x >> '{}'", ran.display())],
+        }));
+        let runs = |s: &mut Service| {
+            // Let a started job finish before counting.
+            if let Some(c) = s.auto.child.as_mut() {
+                let _ = c.wait();
+            }
+            std::fs::read_to_string(&ran)
+                .map(|x| x.lines().count())
+                .unwrap_or(0)
+        };
+        let t0 = 1_000_000;
+        s.handle(Msg::Tick(t0));
+        s.handle(afk(t0, AfkObs::Active));
+        s.handle(Msg::Tick(t0 + AUTO_IDLE_MS + 1));
+        assert_eq!(runs(&mut s), 0, "never while active");
+        s.handle(afk(t0 + 1, AfkObs::Idle));
+        s.handle(Msg::Tick(t0 + AUTO_IDLE_MS - 1));
+        assert_eq!(runs(&mut s), 0, "not before ten idle minutes");
+        s.handle(Msg::Tick(t0 + 1 + AUTO_IDLE_MS));
+        assert_eq!(runs(&mut s), 1, "once idle long enough");
+        assert_eq!(s.auto_jobs_started(), 1);
+        s.handle(Msg::Tick(t0 + 1 + AUTO_IDLE_MS + 30 * 60_000));
+        assert_eq!(runs(&mut s), 1, "at most hourly");
+        // Back, then away again an hour later: one more, once idle ten minutes again.
+        s.handle(afk(t0 + 2 * AUTO_EVERY_MS, AfkObs::Active));
+        s.handle(afk(t0 + 2 * AUTO_EVERY_MS + 1, AfkObs::Idle));
+        s.handle(Msg::Tick(t0 + 2 * AUTO_EVERY_MS + 5 * 60_000));
+        assert_eq!(runs(&mut s), 1, "coming back starts the idle clock again");
+        s.handle(Msg::Tick(t0 + 2 * AUTO_EVERY_MS + 1 + AUTO_IDLE_MS));
+        assert_eq!(runs(&mut s), 2);
+        // Paused: never.
+        assert!(ask(&mut s, Request::Pause { minutes: None }).ok);
+        s.handle(Msg::Tick(t0 + 4 * AUTO_EVERY_MS));
+        assert_eq!(runs(&mut s), 2, "never while paused");
+        assert!(ask(&mut s, Request::Resume).ok);
+        // The model turned off: never.
+        assert!(
+            ask(
+                &mut s,
+                Request::Contexts(crate::contexts::ContextsRequest::Model {
+                    enabled: Some(false)
+                })
+            )
+            .ok
+        );
+        s.handle(Msg::Tick(t0 + 6 * AUTO_EVERY_MS));
+        assert_eq!(runs(&mut s), 2, "never with the model off");
     }
 
     #[test]

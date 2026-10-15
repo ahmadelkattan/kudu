@@ -277,8 +277,9 @@ fn a_database_without_its_key_is_refused_and_can_still_be_wiped() {
 fn migrations_are_versioned_transactional_and_refuse_newer_schemas() {
     let (_dir, path) = temp_db();
     let key = Key::generate().unwrap();
+    let n = MIGRATIONS.len() as i64;
     let store = Store::open_with_key(&path, &key).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), n);
     drop(store);
     // Reopening applies nothing twice.
     let store = Store::open_with_key(&path, &key).unwrap();
@@ -286,17 +287,15 @@ fn migrations_are_versioned_transactional_and_refuse_newer_schemas() {
         .connection()
         .query_row("SELECT count(*) FROM schema_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(rows, 1);
+    assert_eq!(rows, n);
     drop(store);
 
     // A failing migration leaves nothing behind.
-    let broken = [
-        MIGRATIONS[0],
-        "CREATE TABLE half_done (a); THIS IS NOT SQL;",
-    ];
+    let mut broken = MIGRATIONS.to_vec();
+    broken.push("CREATE TABLE half_done (a); THIS IS NOT SQL;");
     assert!(Store::open_with_migrations(&path, &key, &broken).is_err());
     let store = Store::open_with_key(&path, &key).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), n);
     let half: i64 = store
         .connection()
         .query_row(
@@ -309,23 +308,54 @@ fn migrations_are_versioned_transactional_and_refuse_newer_schemas() {
     drop(store);
 
     // A new migration applies once and keeps data.
-    let v2 = [MIGRATIONS[0], "ALTER TABLE events ADD COLUMN extra TEXT;"];
+    let mut next = MIGRATIONS.to_vec();
+    next.push("ALTER TABLE events ADD COLUMN extra TEXT;");
     let mut rec = Recorder::new(Store::open_with_key(&path, &key).unwrap()).unwrap();
     work(&mut rec, T0, 5, "a", "kept");
     drop(rec.into_store().unwrap());
-    let store = Store::open_with_migrations(&path, &key, &v2).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    let store = Store::open_with_migrations(&path, &key, &next).unwrap();
+    assert_eq!(store.schema_version().unwrap(), n + 1);
     assert!(!store.events(HOST, T0, T0 + 10_000).unwrap().is_empty());
     drop(store);
 
     // An older build refuses a newer schema instead of corrupting it.
     match Store::open_with_key(&path, &key) {
-        Err(Error::SchemaTooNew {
-            found: 2,
-            supported: 1,
-        }) => {}
+        Err(Error::SchemaTooNew { found, supported }) if found == n + 1 && supported == n => {}
         other => panic!("expected SchemaTooNew, got {:?}", other.err()),
     }
+}
+
+/// I5's migration: a store made by I1–I4 (schema 1) keeps its events, contexts and rules.
+#[test]
+fn a_schema_1_store_migrates_to_contexts_with_its_rules() {
+    let (_dir, path) = temp_db();
+    let key = Key::generate().unwrap();
+    let mut rec =
+        Recorder::new(Store::open_with_migrations(&path, &key, &MIGRATIONS[..1]).unwrap()).unwrap();
+    work(&mut rec, T0, 5, "a", "kept");
+    let store = rec.into_store().unwrap();
+    store
+        .connection()
+        .execute_batch(
+            "INSERT INTO contexts (name, created_ms) VALUES ('job', 1);
+             INSERT INTO context_rules (context_id, kind, pattern) VALUES (1, 'app', 'slack');
+             INSERT INTO context_rules (context_id, kind, pattern) VALUES (1, 'domain', 'acme.com');",
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open_with_key(&path, &key).unwrap();
+    assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
+    let rules = store.rules().unwrap();
+    let got: Vec<_> = rules
+        .iter()
+        .map(|r| (r.kind.as_str(), r.pattern.as_str(), r.context))
+        .collect();
+    assert_eq!(
+        got,
+        vec![("app", "slack", Some(1)), ("domain", "acme.com", Some(1))]
+    );
+    assert_eq!(store.contexts().unwrap()[0].name, "job");
+    assert!(!store.events(HOST, T0, T0 + 10_000).unwrap().is_empty());
 }
 
 #[test]
@@ -612,4 +642,66 @@ fn export_holds_every_event_and_setting() {
     assert_eq!(v["format"], kudu_brand::EXPORT_FORMAT);
     assert_eq!(v["settings"]["excluded_domains"][0], "therapy.example");
     assert!(v["buckets"].as_array().unwrap().len() >= 2);
+}
+
+/// I5: a label says what a span was; deleting the span's events takes its labels too, and the
+/// contexts' tables are in the export.
+#[test]
+fn deleting_a_range_takes_its_labels() {
+    use kudu_core::contexts::Activity;
+    use kudu_core::store::Label;
+    let (_dir, path) = temp_db();
+    let key = Key::generate().unwrap();
+    let mut store = Store::open_with_key(&path, &key).unwrap();
+    let id = store.create_context("acme", None, None).unwrap();
+    let label = |start: i64, end: i64| Label {
+        start,
+        end,
+        context: Some(id),
+        activity: Activity::Writing,
+    };
+    store
+        .put_labels(
+            HOST,
+            &[label(T0, T0 + 60_000), label(T0 + 600_000, T0 + 660_000)],
+        )
+        .unwrap();
+    // Labelling a span again replaces what it overlaps.
+    store
+        .put_labels(HOST, &[label(T0 + 30_000, T0 + 90_000)])
+        .unwrap();
+    assert_eq!(store.labels(HOST, T0, T0 + 3_600_000).unwrap().len(), 2);
+    store.delete_range(T0, T0 + 120_000).unwrap();
+    let left = store.labels(HOST, T0, T0 + 3_600_000).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].start, T0 + 600_000);
+}
+
+/// I5: the model's cache keeps a salted hash of what an answer is about, never its text: not
+/// in a query, not in the decrypted pages.
+#[test]
+fn cached_answers_keep_no_title() {
+    use kudu_core::contexts::{Activity, Answer, Item};
+    let (_dir, path) = temp_db();
+    let key = Key::generate().unwrap();
+    let mut store = Store::open_with_key(&path, &key).unwrap();
+    let item = Item {
+        app: "com.apple.preview".into(),
+        doc: Some("/u/a/PLANTED-CACHE-TITLE.pdf".into()),
+        domain: None,
+        title: Some("PLANTED-CACHE-TITLE".into()),
+    };
+    let answer = Answer {
+        context: None,
+        p_context: 0.0,
+        activity: Some(Activity::Learning),
+        p_activity: 0.8,
+    };
+    store
+        .put_answers(&[(item.key(), answer.clone())], "test")
+        .unwrap();
+    assert_eq!(store.answers_for([&item]).unwrap().get(&item.key()), Some(&answer));
+    store.checkpoint().unwrap();
+    let pages = decrypted_db(&path, &key);
+    assert!(!contains(&pages, "PLANTED-CACHE-TITLE"), "the cache holds the title");
 }

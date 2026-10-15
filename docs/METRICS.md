@@ -164,15 +164,31 @@ clock in a title (`12:04:31`) still would.
 | `active_by_day[date]` | `active_ms` split by local calendar date |
 | `after_hours_ms` | the part of `active_ms` outside working hours: all of a non-working day, and before the start or from the end of the working hours on a working day |
 
-### Contexts
+### Contexts and activity types (I5)
 
-Contexts arrive in I5. The table and the query exist now and stay empty by default.
+The full rules are in [CONTEXTS.md](CONTEXTS.md). In short:
 
-- A context has rules of three kinds: `doc_prefix` (doc id starts with the pattern), `domain`
-  (domain equals the pattern or ends with `.` + pattern) and `app` (app id equals the pattern).
-- For each `active` instant: the longest matching `doc_prefix` rule wins; otherwise the longest
-  matching `domain` rule; otherwise a matching `app` rule; otherwise the instant is unassigned.
-- `per_context_ms[context]` and `unassigned_ms`; they sum to `active_ms - excluded_ms`.
+- The range's active segments are grouped into **stretches** (one subject, with interruptions
+  under 60 s inside; a stretch under 30 s joins its neighbour; a sitting ends at any idle,
+  locked, asleep or untracked time).
+- Each stretch gets a context: the most specific confirmed rule (exact title; else the longest
+  folder, site path or repository; else the longest title keyword; else the longest domain; else
+  the app); else the model's cached answer; else its neighbours'; else its sitting's.
+- Each stretch gets an activity type: a confirmed rule; else the shipped tables' sure answer;
+  else the model's cached answer; else the tables' default; else its neighbours'; else its
+  sitting's.
+
+| metric | definition |
+|---|---|
+| `per_context_ms[context]` | each stretch's active time (excluded time aside), by its context's name |
+| `unassigned_ms` | the active time of stretches with no context |
+| `per_activity_ms[type]` | each stretch's active time, by its activity type |
+| `untyped_ms` | the active time of stretches with no activity type |
+| `preferred_for` | each active segment's time, by its tool (the registry's, a page's domain before its browser; else the app id), its stretch's context and its stretch's activity type, most time first |
+
+`per_context_ms` and `unassigned_ms` sum to `active_ms - excluded_ms`, and so do
+`per_activity_ms` and `untyped_ms`. A short glance inside a stretch counts towards the
+stretch's context: "two hours on the side project" includes the Slack glances in it.
 
 ## Notes for later sessions
 
@@ -181,5 +197,5 @@ Contexts arrive in I5. The table and the query exist now and stay empty by defau
 - The time-zone provider is asked for the offset at each instant, so a DST change inside a range
   is handled. Travel is not modelled yet.
 - Focus is per document, or per window when there is no document. A developer moving between
-  files of one repository breaks blocks; I5's contexts are the place to add "focus per
-  context".
+  files of one repository breaks blocks; I5's contexts now exist, and "focus per context" is
+  still to add (I6).

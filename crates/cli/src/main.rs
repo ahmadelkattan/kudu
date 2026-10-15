@@ -4,6 +4,8 @@
 //! The fixture commands (`ingest`, `fixture`, `key`) are for development; see the README.
 
 mod compare;
+mod contexts_cmd;
+mod label_tui;
 mod render;
 mod zone;
 
@@ -221,6 +223,67 @@ enum Command {
     },
     /// Delete everything older than the retention period, if one is set.
     Prune,
+    /// Contexts (I5): the parts of your life your work belongs to, proposed from your own
+    /// folders, repositories and sites, and confirmed by you. `contexts suggest` to start.
+    Contexts {
+        #[command(subcommand)]
+        action: Option<ContextsAction>,
+    },
+    /// Each stretch of a day with its context and activity type, and where each came from.
+    /// The local model is asked about what the rules can't place (on mains power, or on a
+    /// battery above half); its answers are cached.
+    Classify {
+        /// YYYY-MM-DD or `today` (the default).
+        #[arg(long)]
+        day: Option<String>,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        /// Rules and cached answers only.
+        #[arg(long)]
+        no_model: bool,
+        /// Keep the model's answers shown as rules.
+        #[arg(long)]
+        confirm: bool,
+        /// The daemon's own job while you're away (through the daemon, mains power only).
+        #[arg(long, hide = true)]
+        auto: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Label a day, stretch by stretch: your answers are the answer key `eval` measures
+    /// against. Kudu's guesses are filled in, so most answers are one key.
+    Label {
+        /// YYYY-MM-DD or `today` (the default).
+        #[arg(long)]
+        day: Option<String>,
+        /// Don't run the model for the guesses.
+        #[arg(long)]
+        no_model: bool,
+    },
+    /// How often the contexts and activity types agree with your labels, by where each came
+    /// from (rules, the cache, the model, the neighbours); or with a persona week's truth.
+    Eval {
+        /// Comma-separated days, YYYY-MM-DD.
+        #[arg(long)]
+        days: Option<String>,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        /// A persona week instead: multi-hat, freelancer or employee.
+        #[arg(long)]
+        persona: Option<String>,
+        /// Run the model first for what it hasn't answered yet.
+        #[arg(long)]
+        model: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The local model: `status` (the default), `download`, `remove`, `on`, `off`, `reset`
+    /// (forget its cached answers).
+    Model { action: Option<String> },
     /// Print every name this build leaves on a machine: the app, the bundle id, the folders.
     Brand {
         /// `BRAND_<NAME>='value'` lines, for `eval "$(kudu brand --shell)"` in a script.
@@ -232,6 +295,85 @@ enum Command {
         /// `extension/brand.js`, the names the browser extension needs.
         #[arg(long)]
         extension_js: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContextsAction {
+    /// Your confirmed contexts, with this week's time.
+    List,
+    /// Proposed contexts, most time first, with their evidence.
+    Suggest {
+        /// How many days back to look.
+        #[arg(long, default_value_t = 14)]
+        days: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Confirm a suggestion by its id: a context with its evidence as rules.
+    Confirm {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// job, side_project, course, client, or none.
+        #[arg(long)]
+        mode: Option<String>,
+        /// Add its rules to this context instead.
+        #[arg(long)]
+        into: Option<String>,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// Set a context's mode: job, side_project, course, client, or none.
+    Mode {
+        name: String,
+        mode: String,
+    },
+    /// Move one context's rules and labels into another, and remove the first.
+    Merge {
+        from: String,
+        into: String,
+    },
+    /// Reject a suggestion (by id) so it isn't proposed again, or remove a context (by name).
+    Reject {
+        what: String,
+    },
+    /// The rules: list them, or `add` and `remove` one.
+    Rules {
+        #[command(subcommand)]
+        action: Option<RulesAction>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What I5 would propose and place on real days, in counts only, writing nothing.
+    #[command(hide = true)]
+    DryRun {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        model: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RulesAction {
+    Add {
+        /// app, doc_prefix, url_prefix, repo, domain, title_keyword or title.
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        pattern: String,
+        #[arg(long)]
+        context: Option<String>,
+        #[arg(long)]
+        activity: Option<String>,
+    },
+    Remove {
+        id: i64,
     },
 }
 
@@ -331,6 +473,77 @@ fn run() -> CliResult<()> {
             json,
             extension_js,
         } => cmd_brand(*shell, *json, *extension_js),
+        Command::Contexts { action } => match action {
+            None | Some(ContextsAction::List) => contexts_cmd::cmd_list(&cli),
+            Some(ContextsAction::Suggest { days, json }) => {
+                contexts_cmd::cmd_suggest(&cli, (*days).max(1), *json)
+            }
+            Some(ContextsAction::Confirm {
+                id,
+                name,
+                mode,
+                into,
+            }) => contexts_cmd::cmd_confirm(&cli, id, name.clone(), mode.clone(), into.clone()),
+            Some(ContextsAction::Rename { from, to }) => contexts_cmd::cmd_rename(&cli, from, to),
+            Some(ContextsAction::Mode { name, mode }) => contexts_cmd::cmd_mode(&cli, name, mode),
+            Some(ContextsAction::Merge { from, into }) => contexts_cmd::cmd_merge(&cli, from, into),
+            Some(ContextsAction::Reject { what }) => contexts_cmd::cmd_reject(&cli, what),
+            Some(ContextsAction::Rules { action, json }) => match action {
+                None => contexts_cmd::cmd_rules(&cli, *json),
+                Some(RulesAction::Add {
+                    kind,
+                    pattern,
+                    context,
+                    activity,
+                }) => contexts_cmd::cmd_rule_add(
+                    &cli,
+                    kind,
+                    pattern,
+                    context.clone(),
+                    activity.clone(),
+                ),
+                Some(RulesAction::Remove { id }) => contexts_cmd::cmd_rule_remove(&cli, *id),
+            },
+            Some(ContextsAction::DryRun { from, to, model }) => {
+                contexts_cmd::cmd_dry_run(&cli, from, to, *model)
+            }
+        },
+        Command::Classify {
+            day,
+            from,
+            to,
+            no_model,
+            confirm,
+            auto,
+            json,
+        } => contexts_cmd::cmd_classify(
+            &cli,
+            day.clone(),
+            from.clone(),
+            to.clone(),
+            *no_model,
+            *confirm,
+            *auto,
+            *json,
+        ),
+        Command::Label { day, no_model } => contexts_cmd::cmd_label(&cli, day.clone(), *no_model),
+        Command::Eval {
+            days,
+            from,
+            to,
+            persona,
+            model,
+            json,
+        } => contexts_cmd::cmd_eval(
+            &cli,
+            days.clone(),
+            from.clone(),
+            to.clone(),
+            persona.clone(),
+            *model,
+            *json,
+        ),
+        Command::Model { action } => contexts_cmd::cmd_model(&cli, action.as_deref()),
     }
 }
 
@@ -1303,14 +1516,38 @@ fn day_segments(cli: &Cli, day: Option<String>) -> CliResult<(Vec<Segment>, Box<
     Ok((segs, tz))
 }
 
-/// Time per known tool for one day (the registry shipped in the binary, `kudu_core::tools`).
+/// Time per known tool for one day (the registry shipped in the binary, `kudu_core::tools`), and
+/// the "preferred for" table (I5) when the daemon or store can say it.
 fn cmd_tools(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
-    let (segs, _tz) = day_segments(cli, day)?;
+    let (segs, _tz) = day_segments(cli, day.clone())?;
     let report = kudu_core::tools::report(kudu_core::tools::Registry::builtin(), &segs);
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("{report}");
+        if let (Some(first), Some(last)) = (segs.first(), segs.last()) {
+            let mut a = access(cli)?;
+            let m: Option<Metrics> = match &mut a {
+                Access::Daemon(c) => call(
+                    c,
+                    Request::Metrics {
+                        from_ms: first.start,
+                        to_ms: last.end,
+                        host: cli.host.clone(),
+                    },
+                )
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok()),
+                Access::Direct(d) => {
+                    let host = resolve_host(cli, &d.store)?;
+                    let (tz, cfg) = tz_and_config(&d.store)?;
+                    metrics::compute(&d.store, &host, first.start, last.end, &cfg, tz.as_ref()).ok()
+                }
+            };
+            if let Some(m) = m.filter(|m| !m.preferred_for.is_empty()) {
+                render::print_preferred_for(&m.preferred_for);
+            }
+        }
     }
     Ok(())
 }
@@ -1873,6 +2110,7 @@ fn brand_vars() -> CliResult<Vec<(&'static str, String)>> {
     let show = |p: PathBuf| p.display().to_string();
     let mut v = vec![
         ("BIN", BIN.to_string()),
+        ("MODEL_BIN", kudu_brand::MODEL_BIN.to_string()),
         ("DISPLAY_NAME", n.display_name.into()),
         ("APP_BUNDLE", n.app_bundle.into()),
         ("BUNDLE_ID", n.bundle_id.into()),

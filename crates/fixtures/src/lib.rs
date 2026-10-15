@@ -115,6 +115,16 @@ pub struct AnswerKey {
     pub longest_focus: Option<FocusBlockKey>,
 }
 
+/// One span of a persona's active time and what it truly was (I5): its context's name (`None`:
+/// no context) and its activity type. Excluded time has none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TruthSpan {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub context: Option<String>,
+    pub activity: String,
+}
+
 pub struct Week {
     pub persona: PersonaId,
     pub seed: u64,
@@ -127,6 +137,10 @@ pub struct Week {
     pub planted: Vec<String>,
     /// Stored (redacted/normalised) strings that MUST be stored (positive controls).
     pub must_appear: Vec<String>,
+    /// The persona's true contexts, `(name, mode)` (I5).
+    pub contexts: Vec<(&'static str, &'static str)>,
+    /// Git checkouts on the persona's disk, `(root, remote id)` (I5).
+    pub repos: Vec<(&'static str, &'static str)>,
     timeline: Timeline,
     buckets: Buckets,
 }
@@ -136,6 +150,14 @@ impl Week {
     /// ts). Lazy: never materialises the week's signals as a `Vec`.
     pub fn signals(&self) -> impl Iterator<Item = capture::Signal> + '_ {
         Signals::new(&self.timeline, &self.buckets, self.from_ms)
+    }
+
+    /// What each span of active time truly was, in time order: the eval's answer key (I5).
+    /// Taken from the script's hand-written truth, never computed from signals; wall time
+    /// recorded twice (after the clock went back) counts once, the earlier recording winning,
+    /// as METRICS.md §1.1 says.
+    pub fn truth(&self) -> Vec<TruthSpan> {
+        key::truth_spans(&self.timeline, self.from_ms)
     }
 }
 
@@ -196,6 +218,8 @@ pub fn week(persona: PersonaId, seed: u64) -> Week {
         key,
         planted: built.planted,
         must_appear: built.must_appear,
+        contexts: built.contexts,
+        repos: built.repos,
         timeline,
         buckets,
     }

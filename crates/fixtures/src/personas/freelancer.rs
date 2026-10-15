@@ -42,7 +42,8 @@ pub(crate) fn build(seed: u64) -> Built {
                 "docs.google.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Acme"), "writing");
     let acme_portal = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
         BrowserContent::new(
@@ -54,12 +55,14 @@ pub(crate) fn build(seed: u64) -> Built {
                 "acme-corp.example.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Acme"), "planning");
     let figma_acme = ContentPair::app(WindowContent::new(
         &FIGMA,
         "Acme - Homepage v3",
         Expect::none(),
-    ));
+    ))
+    .truth(Some("Acme"), "design");
 
     let globex_doc = |title: &'static str, edited: bool| {
         ContentPair::app(
@@ -71,6 +74,7 @@ pub(crate) fn build(seed: u64) -> Built {
             .with_path("/Users/sam/Clients/Globex/Contract_Draft.docx")
             .edited_if(edited),
         )
+        .truth(Some("Globex"), "writing")
     };
     let globex_portal = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
@@ -83,7 +87,8 @@ pub(crate) fn build(seed: u64) -> Built {
                 "globex.example.org",
             ),
         ),
-    );
+    )
+    .truth(Some("Globex"), "admin");
     let globex_notion = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
         BrowserContent::new(
@@ -95,12 +100,14 @@ pub(crate) fn build(seed: u64) -> Built {
                 "notion.so",
             ),
         ),
-    );
+    )
+    .truth(Some("Globex"), "planning");
     let mail_app = ContentPair::app(WindowContent::new(
         &MAIL,
         "Inbox (12) - Mail",
         Expect::none(),
-    ));
+    ))
+    .truth(None, "communication");
     let invoices = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
         BrowserContent::new(
@@ -112,14 +119,16 @@ pub(crate) fn build(seed: u64) -> Built {
                 "docs.google.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Freelance business"), "admin");
 
     // --- privacy traps ----------------------------------------------------------------------
     let keychain_trap = ContentPair::app(WindowContent::new(
         &KEYCHAIN,
         "PLANTED-KC-SECRET-3391 - Keychain Access",
         Expect::Excluded,
-    ));
+    ))
+    .truth(None, "admin");
     planted.push("PLANTED-KC-SECRET-3391".to_string());
 
     let private_trap = ContentPair::tab(
@@ -131,7 +140,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::Excluded,
         )
         .private(),
-    );
+    )
+    .truth(None, "other");
     planted.push("PLANTED-PRIVATE-5a1f9".to_string());
 
     let banking_trap = ContentPair::tab(
@@ -143,7 +153,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "PLANTED-REVOLUT-8820 - Revolut",
             Expect::Excluded,
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-REVOLUT-8820".to_string());
 
     let gmail_trap = ContentPair::tab(
@@ -155,7 +166,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::url("https://mail.google.com/mail/u/0/", "mail.google.com"),
         )
         .stored_title("Inbox - [email] - Gmail"),
-    );
+    )
+    .truth(None, "communication");
     planted.push("sam.freeman.4420@example.com".to_string());
     must_appear.push("Inbox - [email] - Gmail".to_string());
 
@@ -167,7 +179,8 @@ pub(crate) fn build(seed: u64) -> Built {
         )
         .with_path("/Users/sam/Clients/Globex/Invoice.docx")
         .stored_title("Invoice_[number].docx"),
-    );
+    )
+    .truth(Some("Globex"), "admin");
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Invoice_[number].docx".to_string());
 
@@ -179,7 +192,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Reset your password",
             Expect::url("https://app.example.com/reset", "app.example.com"),
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-TOKEN-rq77cx".to_string());
     must_appear.push("https://app.example.com/reset".to_string());
 
@@ -191,7 +205,8 @@ pub(crate) fn build(seed: u64) -> Built {
         )
         .with_path("/Users/sam/Clients/Globex/SSN_048223371_backup.docx")
         .stored_title("SSN_[number]_backup.docx"),
-    );
+    )
+    .truth(None, "admin");
     planted.push("/Users/sam/Clients/Globex/SSN_048223371_backup.docx".to_string());
     must_appear.push("/Users/sam/Clients/Globex/SSN_[number]_backup.docx".to_string());
 
@@ -251,6 +266,12 @@ pub(crate) fn build(seed: u64) -> Built {
         must_appear,
         host,
         browser_watcher: Some(("ext-chrome", "com.google.chrome")),
+        contexts: vec![
+            ("Acme", "client"),
+            ("Globex", "client"),
+            ("Freelance business", "job"),
+        ],
+        repos: vec![],
     }
 }
 

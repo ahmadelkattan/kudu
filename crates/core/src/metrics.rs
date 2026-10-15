@@ -1,9 +1,11 @@
 //! The metric queries. Definitions: `docs/METRICS.md` §2. Every number folds over the
 //! segments built in [`crate::segments`].
 
+use crate::contexts::{Activity, Classified, Context, FsRepos};
 use crate::segments::{self, Segment, State};
-use crate::store::{ContextRule, ContextRuleKind, Store};
+use crate::store::Store;
 use crate::time::{local, next_local_boundary, TimeZone, WorkingHours, HOUR_MS};
+use crate::tools::Registry;
 use crate::{Ms, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -64,8 +66,28 @@ pub struct Metrics {
     pub after_hours_ms: Ms,
     pub focus_blocks: Vec<FocusBlock>,
     pub longest_focus: Option<FocusBlock>,
+    /// Active time by context name (I5): each stretch's context (docs/CONTEXTS.md).
     pub per_context_ms: BTreeMap<String, Ms>,
     pub unassigned_ms: Ms,
+    /// Active time by activity type (I5).
+    #[serde(default)]
+    pub per_activity_ms: BTreeMap<String, Ms>,
+    /// Active time with no activity type.
+    #[serde(default)]
+    pub untyped_ms: Ms,
+    /// The first "preferred for" table: time per tool, context and activity type, most first.
+    #[serde(default)]
+    pub preferred_for: Vec<PreferredFor>,
+}
+
+/// Time in one tool, for one context and one kind of work (claude/KUDU_TOOL_LAYER.md).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferredFor {
+    /// The registry's tool id, else the app id.
+    pub tool: String,
+    pub context: Option<String>,
+    pub activity: Option<Activity>,
+    pub ms: Ms,
 }
 
 impl Metrics {
@@ -95,13 +117,15 @@ pub fn compute(
     tz: &dyn TimeZone,
 ) -> Result<Metrics> {
     let segs = timeline(store, host, from, to)?;
+    let classified = store.classify(&segs, &FsRepos::new())?;
     Ok(from_segments(
         &segs,
         from,
         to,
         cfg,
         tz,
-        &store.context_rules()?,
+        &classified,
+        &store.contexts()?,
     ))
 }
 
@@ -114,13 +138,15 @@ fn identity(s: &Segment) -> Option<&str> {
     }
 }
 
+/// Every metric over a timeline, with its stretches classified (`Store::classify`).
 pub fn from_segments(
     segs: &[Segment],
     from: Ms,
     to: Ms,
     cfg: &MetricsConfig,
     tz: &dyn TimeZone,
-    rules: &[ContextRule],
+    classified: &[Classified],
+    contexts: &[Context],
 ) -> Metrics {
     let mut m = Metrics {
         from,
@@ -142,7 +168,11 @@ pub fn from_segments(
         longest_focus: None,
         per_context_ms: BTreeMap::new(),
         unassigned_ms: 0,
+        per_activity_ms: BTreeMap::new(),
+        untyped_ms: 0,
+        preferred_for: Vec::new(),
     };
+    contexts_and_activities(&mut m, segs, classified, contexts);
     let [work_start, work_end] = cfg.working_hours.boundaries_ms();
 
     for (i, s) in segs.iter().enumerate() {
@@ -162,10 +192,6 @@ pub fn from_segments(
                 }
                 if let Some(domain) = &s.domain {
                     *m.per_domain_ms.entry(domain.clone()).or_default() += d;
-                }
-                match context_of(s, rules) {
-                    Some(c) => *m.per_context_ms.entry(c.to_string()).or_default() += d,
-                    None => m.unassigned_ms += d,
                 }
             }
         }
@@ -298,29 +324,59 @@ pub fn focus_blocks(segs: &[Segment], max_interruption: Ms) -> Vec<FocusBlock> {
     blocks
 }
 
-/// The context of an active segment: longest doc prefix, else longest domain, else app.
-fn context_of<'a>(s: &Segment, rules: &'a [ContextRule]) -> Option<&'a str> {
-    let best = |kind: ContextRuleKind, matches: &dyn Fn(&str) -> bool| {
-        rules
-            .iter()
-            .filter(|r| r.kind == kind && matches(&r.pattern))
-            .max_by_key(|r| r.pattern.len())
-            .map(|r| r.context.as_str())
+/// Per-context and per-activity totals, from each stretch's active time, and the "preferred
+/// for" table, from each active segment's tool and its stretch's context and activity type.
+fn contexts_and_activities(
+    m: &mut Metrics,
+    segs: &[Segment],
+    classified: &[Classified],
+    contexts: &[Context],
+) {
+    let name = |id: Option<i64>| -> Option<String> {
+        id.and_then(|id| contexts.iter().find(|c| c.id == id))
+            .map(|c| c.name.clone())
     };
-    let doc = s.doc.as_deref();
-    let domain = s.domain.as_deref();
-    let app = s.app.as_deref();
-    best(ContextRuleKind::DocPrefix, &|p| {
-        doc.is_some_and(|d| d.starts_with(p))
-    })
-    .or_else(|| {
-        best(ContextRuleKind::Domain, &|p| {
-            domain.is_some_and(|d| {
-                d == p || (d.ends_with(p) && d[..d.len() - p.len()].ends_with('.'))
-            })
+    for c in classified {
+        let d = c.stretch.active_ms;
+        match name(c.context) {
+            Some(n) => *m.per_context_ms.entry(n).or_default() += d,
+            None => m.unassigned_ms += d,
+        }
+        match c.activity {
+            Some(a) => *m.per_activity_ms.entry(a.as_str().to_string()).or_default() += d,
+            None => m.untyped_ms += d,
+        }
+    }
+    let registry = Registry::builtin();
+    let mut table: BTreeMap<(String, Option<String>, Option<Activity>), Ms> = BTreeMap::new();
+    let mut k = 0;
+    for s in segs.iter().filter(|s| s.state == State::Active) {
+        while k < classified.len() && classified[k].stretch.end <= s.start {
+            k += 1;
+        }
+        let Some(c) = classified.get(k).filter(|c| c.stretch.start <= s.start) else {
+            continue;
+        };
+        let tool = registry
+            .for_segment(s)
+            .map(|t| t.id.clone())
+            .or_else(|| s.app.clone())
+            .unwrap_or_default();
+        *table
+            .entry((tool, name(c.context), c.activity))
+            .or_default() += s.duration();
+    }
+    let mut rows: Vec<PreferredFor> = table
+        .into_iter()
+        .map(|((tool, context, activity), ms)| PreferredFor {
+            tool,
+            context,
+            activity,
+            ms,
         })
-    })
-    .or_else(|| best(ContextRuleKind::App, &|p| app == Some(p)))
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.ms));
+    m.preferred_for = rows;
 }
 
 #[cfg(test)]
@@ -529,6 +585,7 @@ mod tests {
             &MetricsConfig::default(),
             &FixedOffset::UTC,
             &[],
+            &[],
         );
         assert_eq!(m.switches, 3);
         assert_eq!(m.active_ms, 7 * M);
@@ -568,7 +625,7 @@ mod tests {
                 None,
             ),
         ];
-        let m = from_segments(&segs, monday, monday + 7 * 24 * 60 * M, &cfg, &tz, &[]);
+        let m = from_segments(&segs, monday, monday + 7 * 24 * 60 * M, &cfg, &tz, &[], &[]);
         assert_eq!(m.after_hours_ms, 65 * M);
         assert_eq!(m.active_by_hour[0][8], 60 * M);
         assert_eq!(m.active_by_hour[0][16], 15 * M);
@@ -580,59 +637,91 @@ mod tests {
 
     #[test]
     fn contexts_prefer_doc_prefix_then_domain_then_app() {
+        use crate::contexts::{self, ClassifyInput, NoRepos, Rule, RuleKind, RuleSource};
+        let contexts: Vec<Context> = ["job", "side", "course", "thesis"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Context {
+                id: i as i64 + 1,
+                name: n.to_string(),
+                mode: None,
+                anchor: None,
+            })
+            .collect();
+        let rule = |id: i64, kind: RuleKind, pattern: &str, context: i64| Rule {
+            id,
+            kind,
+            pattern: pattern.into(),
+            context: Some(context),
+            activity: None,
+            source: RuleSource::User,
+        };
         let rules = [
-            ContextRule {
-                context: "job".into(),
-                kind: ContextRuleKind::App,
-                pattern: "slack".into(),
-            },
-            ContextRule {
-                context: "side".into(),
-                kind: ContextRuleKind::Domain,
-                pattern: "github.com".into(),
-            },
-            ContextRule {
-                context: "course".into(),
-                kind: ContextRuleKind::DocPrefix,
-                pattern: "/Uni/".into(),
-            },
-            ContextRule {
-                context: "thesis".into(),
-                kind: ContextRuleKind::DocPrefix,
-                pattern: "/Uni/thesis/".into(),
-            },
+            rule(1, RuleKind::App, "com.tinyspeck.slackmacgap", 1),
+            rule(2, RuleKind::Domain, "github.com", 2),
+            rule(3, RuleKind::DocPrefix, "/Uni/", 3),
+            rule(4, RuleKind::DocPrefix, "/Uni/thesis/", 4),
         ];
-        let mut gh = active(0, M, "chrome", None);
+        let mut gh = active(0, M, "chrome", Some("https://gist.github.com/a"));
         gh.domain = Some("gist.github.com".into());
-        let mut not_gh = active(M, 2 * M, "chrome", None);
+        let mut not_gh = active(M, 2 * M, "chrome", Some("https://notgithub.com/a"));
         not_gh.domain = Some("notgithub.com".into());
+        // The PDFs come after a break, in a sitting of their own.
         let segs = [
             gh,
             not_gh,
-            active(2 * M, 3 * M, "slack", None),
-            active(3 * M, 4 * M, "preview", Some("/Uni/thesis/ch1.pdf")),
-            active(4 * M, 5 * M, "preview", Some("/Uni/notes.pdf")),
+            active(2 * M, 3 * M, "com.tinyspeck.slackmacgap", None),
+            other(3 * M, 4 * M, State::Idle),
+            active(4 * M, 5 * M, "preview", Some("/Uni/thesis/ch1.pdf")),
+            active(5 * M, 6 * M, "preview", Some("/Uni/notes.pdf")),
         ];
+        let classify = |rules: &[Rule]| {
+            contexts::classify(
+                contexts::stretches(&segs),
+                &ClassifyInput {
+                    rules,
+                    answers: &Default::default(),
+                    repos: &NoRepos,
+                    registry: Registry::builtin(),
+                    have_contexts: true,
+                },
+            )
+        };
         let m = from_segments(
             &segs,
             0,
-            5 * M,
+            6 * M,
             &MetricsConfig::default(),
             &FixedOffset::UTC,
-            &rules,
+            &classify(&rules),
+            &contexts,
         );
         assert_eq!(m.per_context_ms.get("side"), Some(&M));
         assert_eq!(m.per_context_ms.get("job"), Some(&M));
         assert_eq!(m.per_context_ms.get("thesis"), Some(&M));
         assert_eq!(m.per_context_ms.get("course"), Some(&M));
         assert_eq!(m.unassigned_ms, M);
+        // Activity types: the gist is coding, Slack communication; the page between them and
+        // the PDFs have none (the page's neighbours disagree; the PDFs have none placed).
+        assert_eq!(m.per_activity_ms.get("coding"), Some(&M));
+        assert_eq!(m.per_activity_ms.get("communication"), Some(&M));
+        assert_eq!(m.untyped_ms, 3 * M);
+        // "Preferred for": GitHub's page counts under GitHub, for the side project's coding.
+        assert!(m.preferred_for.contains(&PreferredFor {
+            tool: "github".into(),
+            context: Some("side".into()),
+            activity: Some(Activity::Coding),
+            ms: M,
+        }));
+        assert_eq!(m.preferred_for.iter().map(|p| p.ms).sum::<Ms>(), 5 * M);
         let none = from_segments(
             &segs,
             0,
-            5 * M,
+            6 * M,
             &MetricsConfig::default(),
             &FixedOffset::UTC,
-            &[],
+            &classify(&[]),
+            &contexts,
         );
         assert!(none.per_context_ms.is_empty());
         assert_eq!(none.unassigned_ms, 5 * M);

@@ -31,12 +31,14 @@ pub(crate) fn build(seed: u64) -> Built {
         &TEAMS,
         "Teams Meeting - Budget Review",
         Expect::none(),
-    ));
+    ))
+    .truth(Some("Contoso"), "meetings");
     let outlook_mail = ContentPair::app(WindowContent::new(
         &OUTLOOK,
         "Inbox - Outlook",
         Expect::none(),
-    ));
+    ))
+    .truth(Some("Contoso"), "communication");
     let excel = |title: &'static str, edited: bool| {
         ContentPair::app(
             WindowContent::new(
@@ -47,6 +49,7 @@ pub(crate) fn build(seed: u64) -> Built {
             .with_path("C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx")
             .edited_if(edited),
         )
+        .truth(Some("Contoso"), "analysis")
     };
     let sharepoint = ContentPair::tab(
         WindowContent::new(&EDGE, "Microsoft Edge", Expect::none()),
@@ -59,14 +62,16 @@ pub(crate) fn build(seed: u64) -> Built {
                 "contoso.sharepoint.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Contoso"), "admin");
 
     // --- privacy traps ----------------------------------------------------------------------
     let bitwarden_trap = ContentPair::app(WindowContent::new(
         &BITWARDEN,
         "PLANTED-BW-SECRET-6610 - Bitwarden",
         Expect::Excluded,
-    ));
+    ))
+    .truth(None, "admin");
     planted.push("PLANTED-BW-SECRET-6610".to_string());
 
     let private_trap = ContentPair::tab(
@@ -78,7 +83,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::Excluded,
         )
         .private(),
-    );
+    )
+    .truth(None, "other");
     planted.push("PLANTED-PRIVATE-2c884".to_string());
 
     let banking_trap = ContentPair::tab(
@@ -94,7 +100,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "PLANTED-BOA-7743 - Bank of America",
             Expect::Excluded,
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-BOA-7743".to_string());
 
     let email_trap = ContentPair::app(
@@ -104,7 +111,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::none(),
         )
         .stored_title("Inbox - FW: Contract [email] - Outlook"),
-    );
+    )
+    .truth(Some("Contoso"), "communication");
     planted.push("alex.morgan.5512@example.com".to_string());
     must_appear.push("Inbox - FW: Contract [email] - Outlook".to_string());
 
@@ -116,7 +124,8 @@ pub(crate) fn build(seed: u64) -> Built {
         )
         .with_path("C:\\Users\\alex\\Documents\\Statement.xlsx")
         .stored_title("Statement_[number].xlsx"),
-    );
+    )
+    .truth(None, "admin");
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Statement_[number].xlsx".to_string());
 
@@ -128,7 +137,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Reset your password",
             Expect::url("https://app.example.com/reset", "app.example.com"),
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-TOKEN-ew50bn".to_string());
     must_appear.push("https://app.example.com/reset".to_string());
 
@@ -140,7 +150,8 @@ pub(crate) fn build(seed: u64) -> Built {
         )
         .with_path("C:\\Users\\alex\\Documents\\Payroll_559412233.xlsx")
         .stored_title("Payroll_[number].xlsx"),
-    );
+    )
+    .truth(Some("Contoso"), "analysis");
     planted.push("C:\\Users\\alex\\Documents\\Payroll_559412233.xlsx".to_string());
     must_appear.push("C:\\Users\\alex\\Documents\\Payroll_[number].xlsx".to_string());
 
@@ -198,6 +209,8 @@ pub(crate) fn build(seed: u64) -> Built {
         must_appear,
         host,
         browser_watcher: Some(("ext-edge", "msedge.exe")),
+        contexts: vec![("Contoso", "job")],
+        repos: vec![],
     }
 }
 

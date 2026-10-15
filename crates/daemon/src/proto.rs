@@ -70,6 +70,8 @@ pub enum Request {
     },
     /// The exclusion rules the extension applies before it sends anything.
     BrowserRules,
+    /// Contexts, rules, the model's answers and labels (I5): `crate::contexts`.
+    Contexts(crate::contexts::ContextsRequest),
 }
 
 /// The tab in front, as the extension may describe it (docs/BROWSER_EXTENSION.md): a private
@@ -115,7 +117,7 @@ impl Request {
                 | Request::Metrics { .. }
                 | Request::Timeline { .. }
                 | Request::Export
-        )
+        ) || matches!(self, Request::Contexts(r) if r.reads_events())
     }
 }
 

@@ -11,7 +11,9 @@ frontmost app, the focused window and its document, idle, lock and sleep, instal
 login item, with a live probe. Session R1 gave everything its name, from one place. Session I3
 made it real on Windows, with the same design and the same daemon. Session I4 added the
 browser extension for Chrome, Edge, Brave and Arc, so a browser's time shows its page instead
-of "page hidden", and the tool registry (`kudu tools`).
+of "page hidden", and the tool registry (`kudu tools`). Session I5 added contexts and activity
+types: proposed contexts you confirm, rules first, a small local model in a sandboxed sidecar
+for the rest, a label tool and an eval ([docs/CONTEXTS.md](docs/CONTEXTS.md)).
 
 | crate | what it is |
 |---|---|
@@ -24,7 +26,9 @@ of "page hidden", and the tool registry (`kudu tools`).
 | `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket (a named pipe on Windows), the login item and its supervisor on Windows, the move from the old dev install, the browser extension's native-messaging host and its registration with each browser |
 | `extension/` | the browser extension (Manifest V3, plain JavaScript): the tab in front, private and excluded pages dropped before anything leaves the browser ([docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md)) |
 | `crates/cli` (`kudu-cli`) | the one binary, `kudu`: `kudu daemon` and every command |
-| `crates/fixtures` (`kudu-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps |
+| `crates/fixtures` (`kudu-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps, and each week's true contexts and activity types |
+| `crates/classify` (`kudu-classify`) | I5: the context suggester, the model sidecar's client and batch job, the power gate, the label session, the eval |
+| `crates/model` (`kudu-model`) | I5: the model sidecar, llama.cpp behind stdin and stdout; its own workspace (`scripts/build-model-sidecar.sh`) |
 | `crates/budget` (`kudu-budget`) | measures CPU, memory, wakeups and writes: of the core under load, or of a running daemon (`--pid`) |
 | `crates/testkit` (`kudu-testkit`) | test-only: an independent SQLCipher page decryptor and byte scans |
 | `crates/e2e` (`kudu-e2e`) | planted end-to-end tests on real apps (all ignored; `scripts/e2e-macos.sh`, `scripts\e2e-windows.ps1`), and the `test-window` app the Windows tests use |
@@ -94,6 +98,10 @@ kudu probe           # events as they are recorded (after the privacy rules); --
 kudu metrics --day today
 kudu timeline --day last  # the last day with activity (a day ends at 05:00 the next morning)
 kudu tools                # today's time per known tool: AI chat, docs, mail, chat, design …
+kudu contexts suggest     # proposed contexts (I5); `kudu contexts confirm ID --name … --mode job`
+kudu classify --day today # each stretch's context and activity type, and where each came from
+kudu label --day today    # label a day, one key a stretch; `kudu eval --days …` measures against it
+kudu model                # the local model: status, download, on, off
 kudu pause --minutes 30; kudu resume
 kudu uninstall       # stops the daemon and removes the login item; `kudu wipe --yes` deletes the data
 kudu brand           # every name this build leaves on the machine

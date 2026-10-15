@@ -63,7 +63,8 @@ pub(crate) fn build(seed: u64) -> Built {
                 "docs.google.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Day job"), "planning");
     let job_sheet = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
         BrowserContent::new(
@@ -75,13 +76,16 @@ pub(crate) fn build(seed: u64) -> Built {
                 "docs.google.com",
             ),
         ),
-    );
+    )
+    .truth(Some("Day job"), "analysis");
     let slack = ContentPair::app(WindowContent::new(
         &SLACK,
         "Slack | #eng-general",
         Expect::none(),
-    ));
-    let zoom_meeting = ContentPair::app(WindowContent::new(&ZOOM, "Zoom Meeting", Expect::none()));
+    ))
+    .truth(Some("Day job"), "communication");
+    let zoom_meeting = ContentPair::app(WindowContent::new(&ZOOM, "Zoom Meeting", Expect::none()))
+        .truth(Some("Day job"), "meetings");
 
     let github = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
@@ -91,8 +95,16 @@ pub(crate) fn build(seed: u64) -> Built {
             "Add retry logic by mayadev - Pull Request #42",
             Expect::url("https://github.com/mayadev/sidequest/pull/42", "github.com"),
         ),
-    );
+    )
+    .truth(Some("sidequest"), "coding");
     let chatgpt = |path: &'static str| {
+        // The day job's conversation is for the Q4 plan; the evenings' are the side project's
+        // code; Sunday's is revision for the course.
+        let truth = match path {
+            "job-q4-planning" => (Some("Day job"), "planning"),
+            "sun-review" => (Some("Algorithms"), "learning"),
+            _ => (Some("sidequest"), "coding"),
+        };
         ContentPair::tab(
             WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
             BrowserContent::new(
@@ -102,8 +114,10 @@ pub(crate) fn build(seed: u64) -> Built {
                 Expect::url(format!("https://chatgpt.com/c/{path}"), "chatgpt.com"),
             ),
         )
+        .truth(truth.0, truth.1)
     };
-    let claude = ContentPair::app(WindowContent::new(&CLAUDE, "Claude", Expect::none()));
+    let claude = ContentPair::app(WindowContent::new(&CLAUDE, "Claude", Expect::none()))
+        .truth(Some("sidequest"), "coding");
     let job_chatgpt = chatgpt("job-q4-planning");
 
     let cursor_file = |title: &'static str, edited: bool| {
@@ -116,6 +130,7 @@ pub(crate) fn build(seed: u64) -> Built {
             .with_path("/Users/maya/code/sidequest/src/app.rs")
             .edited_if(edited),
         )
+        .truth(Some("sidequest"), "coding")
     };
     let vscode_readme = ContentPair::app(
         WindowContent::new(
@@ -124,7 +139,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::doc("/Users/maya/code/sidequest/README.md"),
         )
         .with_path("/Users/maya/code/sidequest/README.md"),
-    );
+    )
+    .truth(Some("sidequest"), "writing");
 
     let notion_course = ContentPair::app(
         WindowContent::new(
@@ -136,7 +152,8 @@ pub(crate) fn build(seed: u64) -> Built {
             ),
         )
         .with_url("https://www.notion.so/Algorithms-Lecture-Notes-99aa1"),
-    );
+    )
+    .truth(Some("Algorithms"), "learning");
     let preview_pdf = ContentPair::app(
         WindowContent::new(
             &PREVIEW,
@@ -144,7 +161,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::doc("/Users/maya/Uni/Algorithms/Lecture07.pdf"),
         )
         .with_path("/Users/maya/Uni/Algorithms/Lecture07.pdf"),
-    );
+    )
+    .truth(Some("Algorithms"), "learning");
     let moodle = ContentPair::tab(
         WindowContent::new(&CHROME, "Google Chrome", Expect::none()),
         BrowserContent::new(
@@ -156,14 +174,16 @@ pub(crate) fn build(seed: u64) -> Built {
                 "moodle.example-uni.edu",
             ),
         ),
-    );
+    )
+    .truth(Some("Algorithms"), "learning");
 
     // --- privacy traps ----------------------------------------------------------------------
     let onepassword_trap = ContentPair::app(WindowContent::new(
         &ONEPASSWORD,
         "PLANTED-1P-SECRET-9f3a2 - Login - 1Password",
         Expect::Excluded,
-    ));
+    ))
+    .truth(None, "admin");
     planted.push("PLANTED-1P-SECRET-9f3a2".to_string());
 
     let private_trap = ContentPair::tab(
@@ -175,7 +195,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::Excluded,
         )
         .private(),
-    );
+    )
+    .truth(None, "other");
     planted.push("PLANTED-PRIVATE-7b2c1".to_string());
 
     let banking_trap = ContentPair::tab(
@@ -191,7 +212,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "PLANTED-CHASE-BALANCE-44218 - Chase",
             Expect::Excluded,
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-CHASE-BALANCE-44218".to_string());
 
     let gmail_trap = ContentPair::tab(
@@ -203,7 +225,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::url("https://mail.google.com/mail/u/0/", "mail.google.com"),
         )
         .stored_title("Inbox - [email] - Gmail"),
-    );
+    )
+    .truth(None, "communication");
     planted.push("jane.doe.7731@example.com".to_string());
     must_appear.push("Inbox - [email] - Gmail".to_string());
 
@@ -215,7 +238,8 @@ pub(crate) fn build(seed: u64) -> Built {
         )
         .with_path("/Users/maya/Uni/Algorithms/Statement.pdf")
         .stored_title("Statement_[number].pdf"),
-    );
+    )
+    .truth(None, "admin");
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Statement_[number].pdf".to_string());
 
@@ -227,7 +251,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Reset your password",
             Expect::url("https://app.example.com/reset", "app.example.com"),
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-TOKEN-xk29fz".to_string());
     must_appear.push("https://app.example.com/reset".to_string());
 
@@ -238,7 +263,8 @@ pub(crate) fn build(seed: u64) -> Built {
             Expect::doc("/Users/maya/Uni/Algorithms/contract ([email]).pdf"),
         )
         .with_path("/Users/maya/Uni/Algorithms/contract (jane.doe.9981@example.com).pdf"),
-    );
+    )
+    .truth(None, "admin");
     planted.push("/Users/maya/Uni/Algorithms/contract (jane.doe.9981@example.com).pdf".to_string());
     must_appear.push("/Users/maya/Uni/Algorithms/contract ([email]).pdf".to_string());
 
@@ -250,7 +276,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "PLANTED-HEALTH-5521 - MyChart",
             Expect::Excluded,
         ),
-    );
+    )
+    .truth(None, "admin");
     planted.push("PLANTED-HEALTH-5521".to_string());
 
     let therapy_trap = ContentPair::tab(
@@ -261,7 +288,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "PLANTED-THERAPY-7712 - Therapy Notes",
             Expect::Excluded,
         ),
-    );
+    )
+    .truth(None, "other");
     planted.push("PLANTED-THERAPY-7712".to_string());
 
     // --- schedule ---------------------------------------------------------------------------
@@ -341,6 +369,12 @@ pub(crate) fn build(seed: u64) -> Built {
         must_appear,
         host,
         browser_watcher: Some(("ext-chrome", "com.google.chrome")),
+        contexts: vec![
+            ("Day job", "job"),
+            ("sidequest", "side_project"),
+            ("Algorithms", "course"),
+        ],
+        repos: vec![("/Users/maya/code/sidequest", "github.com/mayadev/sidequest")],
     }
 }
 

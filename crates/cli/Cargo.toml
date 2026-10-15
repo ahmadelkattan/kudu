@@ -15,10 +15,13 @@ path = "src/main.rs"
 kudu-brand.workspace = true
 kudu-core.workspace = true
 kudu-capture.workspace = true
+kudu-classify.workspace = true
 kudu-fixtures.workspace = true
 kudu-daemon.workspace = true
 serde_json.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
+# The label tool's keyboard-driven terminal UI (I5).
+crossterm = "0.29"
 
 [dev-dependencies]
 tempfile = "3"

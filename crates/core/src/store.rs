@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod contexts;
+pub use contexts::{Label, SETTING_ANSWER_SALT};
+
 /// Schema migrations, applied in order. Version `n` is `MIGRATIONS[n - 1]`. Never edit one that
 /// has shipped; add a new one.
 pub const MIGRATIONS: &[&str] = &[
@@ -62,6 +65,57 @@ pub const MIGRATIONS: &[&str] = &[
         UNIQUE (kind, pattern)
     );
     "#,
+    // 2 (I5): contexts get a mode and the suggestion they came from; one rules table for
+    // contexts and activity types (more kinds); the model's cached answers, by a salted hash
+    // of what they are about; labels (the eval's answer key); rejected suggestions.
+    r#"
+    ALTER TABLE contexts ADD COLUMN mode TEXT
+        CHECK (mode IS NULL OR mode IN ('job', 'side_project', 'course', 'client'));
+    ALTER TABLE contexts ADD COLUMN anchor TEXT;
+    CREATE TABLE rules (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN
+            ('app', 'doc_prefix', 'url_prefix', 'repo', 'domain', 'title_keyword', 'title')),
+        pattern TEXT NOT NULL,
+        context_id INTEGER REFERENCES contexts(id) ON DELETE CASCADE,
+        activity TEXT CHECK (activity IS NULL OR activity IN ('coding', 'writing', 'analysis',
+            'design', 'communication', 'meetings', 'research', 'planning', 'learning', 'admin',
+            'other')),
+        source TEXT NOT NULL CHECK (source IN ('suggested', 'user', 'answer')),
+        created_ms INTEGER NOT NULL,
+        CHECK (context_id IS NOT NULL OR activity IS NOT NULL),
+        UNIQUE (kind, pattern)
+    );
+    INSERT INTO rules (kind, pattern, context_id, activity, source, created_ms)
+        SELECT kind, pattern, context_id, NULL, 'user', 0 FROM context_rules ORDER BY id;
+    DROP TABLE context_rules;
+    CREATE TABLE context_rejections (
+        anchor TEXT PRIMARY KEY,
+        created_ms INTEGER NOT NULL
+    );
+    CREATE TABLE model_answers (
+        key BLOB PRIMARY KEY,
+        context_asked INTEGER NOT NULL DEFAULT 0,
+        context_id INTEGER REFERENCES contexts(id) ON DELETE SET NULL,
+        contexts_version TEXT,
+        p_context REAL NOT NULL DEFAULT 0,
+        activity TEXT,
+        p_activity REAL NOT NULL DEFAULT 0,
+        model TEXT NOT NULL,
+        created_ms INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE labels (
+        id INTEGER PRIMARY KEY,
+        host TEXT NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        context_id INTEGER REFERENCES contexts(id) ON DELETE CASCADE,
+        activity TEXT NOT NULL,
+        created_ms INTEGER NOT NULL,
+        CHECK (end_ms > start_ms)
+    );
+    CREATE INDEX labels_by_host_start ON labels (host, start_ms);
+    "#,
 ];
 
 const _: () = assert!(MAX_EVENT_MS == 3_600_000, "keep the schema CHECK in step");
@@ -103,39 +157,6 @@ fn now_ms() -> Ms {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as Ms)
         .unwrap_or(0)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ContextRuleKind {
-    App,
-    DocPrefix,
-    Domain,
-}
-
-impl ContextRuleKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            ContextRuleKind::App => "app",
-            ContextRuleKind::DocPrefix => "doc_prefix",
-            ContextRuleKind::Domain => "domain",
-        }
-    }
-
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "app" => Some(ContextRuleKind::App),
-            "doc_prefix" => Some(ContextRuleKind::DocPrefix),
-            "domain" => Some(ContextRuleKind::Domain),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextRule {
-    pub context: String,
-    pub kind: ContextRuleKind,
-    pub pattern: String,
 }
 
 /// What a range deletion did.
@@ -532,6 +553,11 @@ impl Store {
                 }
             }
         }
+        // A label says what a span was; with the span's events gone, it goes too.
+        tx.execute(
+            "DELETE FROM labels WHERE start_ms < ?2 AND end_ms > ?1",
+            params![from, to],
+        )?;
         tx.commit()?;
         self.checkpoint()?;
         Ok(report)
@@ -572,56 +598,14 @@ impl Store {
         Ok(())
     }
 
-    /// Adds a context rule, creating the context if needed. (Contexts arrive in I5; this is
-    /// the plumbing they will use.)
-    pub fn add_context_rule(
-        &self,
-        context: &str,
-        kind: ContextRuleKind,
-        pattern: &str,
-    ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO contexts (name, created_ms) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-            params![context, now_ms()],
-        )?;
-        self.conn.execute(
-            "INSERT INTO context_rules (context_id, kind, pattern)
-             SELECT id, ?2, ?3 FROM contexts WHERE name = ?1",
-            params![context, kind.as_str(), pattern],
-        )?;
-        Ok(())
-    }
-
-    pub fn context_rules(&self) -> Result<Vec<ContextRule>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT c.name, r.kind, r.pattern FROM context_rules r JOIN contexts c ON c.id = r.context_id
-             ORDER BY r.id",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            let kind: String = r.get(1)?;
-            Ok((r.get::<_, String>(0)?, kind, r.get::<_, String>(2)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (context, kind, pattern) = row?;
-            if let Some(kind) = ContextRuleKind::parse(&kind) {
-                out.push(ContextRule {
-                    context,
-                    kind,
-                    pattern,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    /// Writes everything as one JSON document: buckets, settings, contexts and every event.
+    /// Writes everything as one JSON document: buckets, settings, contexts, rules, labels, the
+    /// model's answers (by their hashed keys) and every event.
     /// Events are streamed, so memory stays flat however large the store is.
     pub fn export_json(&self, out: &mut dyn std::io::Write) -> Result<u64> {
         let mut count = 0u64;
         write!(
             out,
-            "{{\"format\":{},\"format_version\":1,\"schema_version\":{},\"exported_at_ms\":{},",
+            "{{\"format\":{},\"format_version\":2,\"schema_version\":{},\"exported_at_ms\":{},",
             serde_json::to_string(kudu_brand::EXPORT_FORMAT)?,
             self.schema_version()?,
             now_ms()
@@ -646,8 +630,7 @@ impl Store {
             &mut *out,
             &settings.into_iter().collect::<serde_json::Map<_, _>>(),
         )?;
-        write!(out, ",\"context_rules\":")?;
-        serde_json::to_writer(&mut *out, &self.context_rules()?)?;
+        self.export_contexts(out)?;
         write!(out, ",\"events\":[")?;
         let mut stmt = self
             .conn

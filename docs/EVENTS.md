@@ -261,7 +261,10 @@ document paths and normalised URLs:
   random 32-byte raw key, so no KDF runs at open. It lives in the OS keychain (macOS Keychain,
   Windows Credential Manager).
 - WAL journal, `synchronous = NORMAL`, `secure_delete = ON`, `temp_store = MEMORY`.
-- Schema changes go through numbered migrations recorded in `schema_version`.
+- Schema changes go through numbered migrations recorded in `schema_version`. Schema 2 (I5)
+  adds a mode to contexts, one `rules` table for contexts and activity types, the model's
+  cached answers (keyed by a salted hash, never the item's text), labels and rejected
+  suggestions ([CONTEXTS.md](CONTEXTS.md)).
 - The recorder batches: heartbeats only change memory; `flush()` writes every new or changed
   event in one transaction. The daemon (I2) flushes every 5 s, and at once on lock, sleep,
   pause, quit and before any request that reads data. A crash loses at most the last 5 s.

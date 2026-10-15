@@ -61,6 +61,12 @@ impl Recorder {
         &self.store
     }
 
+    /// The store, to change what isn't events: contexts, rules, the model's answers, labels
+    /// (I5). Events only ever go through the heartbeat engine.
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
     pub fn policy(&self) -> &Policy {
         &self.policy
     }

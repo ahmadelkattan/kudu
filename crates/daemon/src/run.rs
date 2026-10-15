@@ -158,6 +158,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
     });
     let mut service = service;
     service.set_test_frontmost(opts.test_frontmost.clone());
+    service.set_auto_job(crate::service::AutoJob::for_store(&paths));
     let host = service.host().to_string();
     let has_store = service.store_error().is_none();
     if let Some(e) = service.store_error() {
