@@ -284,6 +284,35 @@ mod tests {
     }
 
     #[test]
+    fn stop_waits_for_the_daemon_to_let_go_of_its_store_lock() {
+        // The daemon holds the lock until it has flushed and exited; a new one loaded before
+        // that would find the store taken.
+        let t = tempfile::tempdir().unwrap();
+        let lock = t.path().join(kudu_brand::LOCK_FILE);
+        let held = crate::lock::try_lock(&lock).unwrap().unwrap();
+        let start = std::time::Instant::now();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let label = format!("{LABEL}.not-loaded-test");
+        assert_eq!(
+            stop(&label, Some(&lock), Duration::from_secs(10)),
+            Ok(false)
+        );
+        assert!(
+            start.elapsed() >= Duration::from_millis(400),
+            "returned before the lock was free"
+        );
+        release.join().unwrap();
+        // A lock that stays held is an error, not a hang.
+        let _again = crate::lock::try_lock(&lock).unwrap().unwrap();
+        let other = t.path().join("other.lock");
+        let _held2 = crate::lock::try_lock(&other).unwrap().unwrap();
+        assert!(stop(&label, Some(&other), Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
     fn app_bundle_paths() {
         let home = Path::new("/Users/a");
         assert!(inside_app_bundle(&bundle_binary(&app_bundle_in(

@@ -632,6 +632,13 @@ MUTATIONS = [
         "macos",
     ),
     (
+        "launchd: stop doesn't wait for the old daemon's store lock",
+        "crates/daemon/src/launchd.rs",
+        [("                Ok(Some(_free)) => break,", "                _ => break,")],
+        ["-p", "kudu-daemon", "--lib", "launchd::"],
+        "macos",
+    ),
+    (
         "install: the key isn't checked as the daemon reads it",
         "crates/cli/src/main.rs",
         [("    approve_key_for_daemon(cli, &exe)?;\n", "    let _ = approve_key_for_daemon;\n")],

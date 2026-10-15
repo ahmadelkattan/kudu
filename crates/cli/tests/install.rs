@@ -80,8 +80,17 @@ fn installing_twice_in_a_row_replaces_the_running_daemon() {
     assert!(first.contains("RECORDING: YES"), "{first}");
     let pid1 = t.pid();
 
-    // At once, with that daemon running: it must stop (flushing), and the new one start.
+    // At once, with that daemon running: it must stop (flushing), and the new one start. The
+    // old daemon is paused for a second as the install begins, so it is still being torn down
+    // when the new one could be loaded: the install must wait for it (on 15 Oct it didn't,
+    // and launchd refused with "5: Input/output error").
+    unsafe { libc::kill(pid1 as i32, libc::SIGSTOP) };
+    let resume = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        unsafe { libc::kill(pid1 as i32, libc::SIGCONT) };
+    });
     let second = t.install();
+    resume.join().unwrap();
     assert!(
         second.contains("stopping the daemon that is running"),
         "{second}"

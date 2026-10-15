@@ -121,9 +121,11 @@ The browser starts `kudu` with the extension's origin as its first argument
 - **It never opens the store or reads the Keychain.** With no daemon it answers
   `daemon_off`, and creates no file.
 
-One message costs about 10 ms of CPU, almost all of it the process starting
-(`crates/cli/tests/native_host.rs`). The extension sends one per change, so a tab switch every
-10 s is 1 ms of CPU a second, in short-lived processes outside the browser.
+One message costs about 10 ms of CPU in the host, almost all of it the process starting
+(`crates/cli/tests/native_host.rs`), and about 20 ms in the browser, which starts the host and
+wakes the service worker. Measured over 30 minutes with a tab switch every 10 s and a title
+change every 30 s, Chrome used 1.32% of one core with the extension and 1.07% without it
+(session I4's report, "Budget"). At a tab switch or two a minute, that is under 0.1%.
 
 ## Where each browser keeps the host manifest
 
@@ -172,9 +174,10 @@ On Windows a browser counts as installed when its `User Data` folder exists unde
 5. Check: `kudu status` shows `browser extension: com.google.chrome (… reports …)` after a tab
    switch, and `kudu probe` shows `browser` lines as you switch tabs.
 
-It needs Chrome 102 or newer (for the module service worker and IndexedDB in it). An unpacked
-extension stays loaded across browser restarts. After you pull a new version, click its reload
-button on that page.
+It declares Chrome 102 as its minimum. Everything it uses is older (a module service worker,
+IndexedDB, Manifest V3's promise-returning `sendNativeMessage`), but it was tested only on
+Chrome for Testing 150. An unpacked extension stays loaded across browser restarts. After you
+pull a new version, click its reload button on that page.
 
 ## Joining with window time
 
