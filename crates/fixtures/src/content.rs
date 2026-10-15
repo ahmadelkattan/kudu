@@ -16,6 +16,9 @@ pub(crate) struct App {
     /// `app` bucket's own observation becomes `Excluded` for these, independently of whatever
     /// the `window` bucket does. See EVENTS.md "Exclusions".
     pub is_excluded_app: bool,
+    /// True for browsers on the default list: their windows fail closed, so the core stores
+    /// an empty title for them (EVENTS.md "Browsers fail closed").
+    pub is_browser: bool,
 }
 
 impl App {
@@ -29,6 +32,21 @@ impl App {
             raw_name,
             expected_id,
             is_excluded_app: false,
+            is_browser: false,
+        }
+    }
+
+    pub(crate) const fn browser(
+        raw_id: &'static str,
+        raw_name: &'static str,
+        expected_id: &'static str,
+    ) -> App {
+        App {
+            raw_id,
+            raw_name,
+            expected_id,
+            is_excluded_app: false,
+            is_browser: true,
         }
     }
 
@@ -42,6 +60,7 @@ impl App {
             raw_name,
             expected_id,
             is_excluded_app: true,
+            is_browser: false,
         }
     }
 }
@@ -90,6 +109,8 @@ pub(crate) struct WindowContent {
     pub untitled: bool,
     pub private: bool,
     pub expect: Expect,
+    /// The title the core stores, written by hand when redaction changes the raw one.
+    pub stored_title: Option<String>,
 }
 
 impl WindowContent {
@@ -103,6 +124,25 @@ impl WindowContent {
             untitled: false,
             private: false,
             expect,
+            stored_title: None,
+        }
+    }
+
+    /// The stored title, when redaction changes the raw one.
+    pub(crate) fn stored_title(mut self, title: impl Into<String>) -> Self {
+        self.stored_title = Some(title.into());
+        self
+    }
+
+    /// The title the core stores (METRICS.md §2's window fallback reads it): empty for a
+    /// browser's window, else the hand-written stored title, else the raw one.
+    pub(crate) fn expected_title(&self) -> String {
+        if self.app.is_browser {
+            String::new()
+        } else {
+            self.stored_title
+                .clone()
+                .unwrap_or_else(|| self.raw_title.clone())
         }
     }
 
@@ -138,6 +178,8 @@ pub(crate) struct BrowserContent {
     pub raw_title: String,
     pub private: bool,
     pub expect: Expect,
+    /// The title the core stores, written by hand when redaction changes the raw one.
+    pub stored_title: Option<String>,
 }
 
 impl BrowserContent {
@@ -153,11 +195,25 @@ impl BrowserContent {
             raw_title: raw_title.into(),
             private: false,
             expect,
+            stored_title: None,
         }
     }
 
     pub(crate) fn private(mut self) -> Self {
         self.private = true;
         self
+    }
+
+    /// The stored title, when redaction changes the raw one.
+    pub(crate) fn stored_title(mut self, title: impl Into<String>) -> Self {
+        self.stored_title = Some(title.into());
+        self
+    }
+
+    /// The title the core stores: the hand-written one, else the raw one.
+    pub(crate) fn expected_title(&self) -> String {
+        self.stored_title
+            .clone()
+            .unwrap_or_else(|| self.raw_title.clone())
     }
 }

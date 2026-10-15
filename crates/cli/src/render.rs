@@ -15,6 +15,35 @@ fn fmt_hm(ms: Ms) -> String {
     format!("{}:{:02}", total_min / 60, total_min % 60)
 }
 
+/// A duration for people: `850 ms`, `4.2 s`, `3 m 05 s`, `2 h 14 m 06 s`.
+pub fn duration_ms(ms: Ms) -> String {
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    if ms < 60_000 {
+        return format!("{:.1} s", ms as f64 / 1000.0);
+    }
+    let s = ms / 1000;
+    if s < 3600 {
+        format!("{} m {:02} s", s / 60, s % 60)
+    } else {
+        format!("{} h {:02} m {:02} s", s / 3600, (s / 60) % 60, s % 60)
+    }
+}
+
+/// A file size for people, in powers of 1024: `0 B`, `92 KB`, `3.9 MB`.
+pub fn bytes(n: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    if n < KB {
+        format!("{n} B")
+    } else if n < MB {
+        format!("{} KB", (n + KB / 2) / KB)
+    } else {
+        format!("{:.1} MB", n as f64 / MB as f64)
+    }
+}
+
 /// `HH:MM:SS` for a millisecond of the day.
 pub fn clock(ms_of_day: Ms) -> String {
     fmt_clock(ms_of_day)
@@ -88,9 +117,14 @@ pub fn print_metrics(m: &Metrics, tz: &dyn TimeZone) {
     match &m.longest_focus {
         Some(b) => {
             let start = local(tz, b.start);
+            let subject = match (&b.doc, &b.app, &b.title) {
+                (Some(doc), _, _) => doc.clone(),
+                (None, Some(app), Some(title)) => format!("{title} ({app})"),
+                _ => "-".into(),
+            };
             println!(
                 "longest focus: {} at {} ({} min)",
-                b.doc,
+                subject,
                 fmt_clock(start.ms_of_day),
                 b.focus_ms / 60_000
             );
@@ -128,5 +162,21 @@ pub fn print_timeline(segs: &[Segment], tz: &dyn TimeZone) {
             app,
             doc_or_title
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_and_sizes_read_like_ls_and_a_clock() {
+        assert_eq!(duration_ms(850), "850 ms");
+        assert_eq!(duration_ms(4_160), "4.2 s");
+        assert_eq!(duration_ms(185_000), "3 m 05 s");
+        assert_eq!(duration_ms(8_045_737), "2 h 14 m 05 s");
+        assert_eq!(bytes(0), "0 B");
+        assert_eq!(bytes(94_208), "92 KB");
+        assert_eq!(bytes(4_132_392), "3.9 MB");
     }
 }

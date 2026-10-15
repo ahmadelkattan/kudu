@@ -82,20 +82,33 @@ it: apps, idle, lock and sleep only). On Monterey: System Preferences → Securi
 Privacy → Accessibility → click the lock → tick **Kudu Dev** (or + and add
 `~/Applications/Kudu Dev.app`). `kudu status` says when it is granted (within 30 s, no restart).
 
-Use the bundle's binary as `kudu`, so it shares the daemon's Keychain access:
+Use the bundle's binary as `kudu`, so it shares the daemon's Keychain access. The path has a
+space in it, so the alias quotes it inside its own quotes:
 
 ```sh
-alias kudu="$HOME/Applications/Kudu Dev.app/Contents/MacOS/kudu"
-kudu status          # the daemon, the store, Accessibility, what is recorded right now
+alias kudu='"$HOME/Applications/Kudu Dev.app/Contents/MacOS/kudu"'
+kudu status          # the daemon, the store, Accessibility, what is recorded right now, disk use
 kudu probe           # events as they are recorded (after the privacy rules); --all for every heartbeat
 kudu metrics --day today
-kudu timeline --day today
+kudu timeline --day last  # the last day with activity (a day ends at 05:00 the next morning)
 kudu pause --minutes 30; kudu resume
 kudu uninstall       # stops the daemon and removes the login item; `kudu wipe --yes` deletes the data
 kudu brand           # every name this build leaves on the machine
 ```
 
 While the daemon runs, every command goes through its socket; only the daemon opens the store.
+
+**Every night while dogfooding**, from the repository:
+
+```sh
+scripts/dogfood-macos.sh            # appends today's section to docs/dogfood.md
+scripts/dogfood-macos.sh --budget   # also the 10-minute budget run (10 more minutes)
+```
+
+It appends the status, the metrics, the last 40 lines of the timeline and the data folder's disk
+use for the last day with activity (after midnight, that is still the evening just worked; pass
+`YYYY-MM-DD` for another day). It only talks to the running daemon, so it never asks for the
+Keychain. Add your notes under the section's "Notes".
 
 **Signing.** The bundle is signed with your self-signed dev identity (named in
 `crates/brand`; `kudu brand` prints it as `SIGNING_IDENTITY`) when you run the script from a

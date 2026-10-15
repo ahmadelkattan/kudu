@@ -128,7 +128,8 @@ enum Command {
     },
     /// Print every metric for a range.
     Metrics {
-        /// One local day, YYYY-MM-DD, or `today`.
+        /// One local day: YYYY-MM-DD, `today`, or `last` (the last day with activity, a day
+        /// ending at 05:00 the next morning).
         #[arg(long)]
         day: Option<String>,
         /// First local day, YYYY-MM-DD (with --to).
@@ -145,7 +146,7 @@ enum Command {
     },
     /// Print one day's timeline, segment by segment.
     Timeline {
-        /// YYYY-MM-DD or `today`.
+        /// YYYY-MM-DD, `today`, or `last` (as for `metrics`).
         #[arg(long)]
         day: Option<String>,
         #[arg(long)]
@@ -408,6 +409,70 @@ fn parse_day(tz: &dyn TimeZone, s: &str) -> CliResult<Date> {
         return Ok(local(tz, now_ms()).date);
     }
     Date::parse(s).ok_or_else(|| format!("invalid day {s:?}: expected YYYY-MM-DD or today").into())
+}
+
+/// `--day last` ends a day at this local hour the next morning, so a nightly report run after
+/// midnight still means the evening just worked.
+const DAY_ENDS_AT_HOUR: Ms = 5;
+/// How many days `--day last` looks back for one with activity.
+const LAST_DAY_LOOKBACK: i64 = 14;
+
+/// The latest day `--day last` may name (the local day of `now` minus [`DAY_ENDS_AT_HOUR`]), and
+/// the range it looks for activity in.
+fn last_day_window(tz: &dyn TimeZone, now: Ms) -> (Date, Ms, Ms) {
+    let latest = local(tz, now - DAY_ENDS_AT_HOUR * HOUR_MS).date;
+    let first = Date::from_days(latest.days() - (LAST_DAY_LOOKBACK - 1));
+    (
+        latest,
+        local_midnight(tz, first),
+        local_midnight(tz, latest.succ()),
+    )
+}
+
+/// The last day up to `latest` with active time, or `latest` itself when none has any.
+fn pick_last_day(latest: Date, active_by_day: &std::collections::BTreeMap<String, Ms>) -> Date {
+    active_by_day
+        .iter()
+        .filter(|(_, ms)| **ms > 0)
+        .filter_map(|(d, _)| Date::parse(d))
+        .filter(|d| d.days() <= latest.days())
+        .max_by_key(|d| d.days())
+        .unwrap_or(latest)
+}
+
+/// Turns `--day last` into a date (YYYY-MM-DD); any other value passes through.
+fn resolve_last_day(
+    cli: &Cli,
+    access: &mut Access,
+    day: Option<String>,
+) -> CliResult<Option<String>> {
+    if day.as_deref() != Some("last") {
+        return Ok(day);
+    }
+    let (m, latest): (Metrics, Date) = match access {
+        Access::Daemon(c) => {
+            let (latest, from_ms, to_ms) = last_day_window(&LocalZone, now_ms());
+            let v = call(
+                c,
+                Request::Metrics {
+                    from_ms,
+                    to_ms,
+                    host: cli.host.clone(),
+                },
+            )?;
+            (serde_json::from_value(v)?, latest)
+        }
+        Access::Direct(d) => {
+            let host = resolve_host(cli, &d.store)?;
+            let (tz, cfg) = tz_and_config(&d.store)?;
+            let (latest, from_ms, to_ms) = last_day_window(tz.as_ref(), now_ms());
+            (
+                metrics::compute(&d.store, &host, from_ms, to_ms, &cfg, tz.as_ref())?,
+                latest,
+            )
+        }
+    };
+    Ok(Some(pick_last_day(latest, &m.active_by_day).to_string()))
 }
 
 fn metrics_config_from(s: &Settings) -> MetricsConfig {
@@ -950,7 +1015,9 @@ fn cmd_metrics(
     json: bool,
 ) -> CliResult<()> {
     let _ = week; // `--week` and no flags mean the same thing.
-    let (m, tz): (Metrics, Box<dyn TimeZone>) = match access(cli)? {
+    let mut a = access(cli)?;
+    let day = resolve_last_day(cli, &mut a, day)?;
+    let (m, tz): (Metrics, Box<dyn TimeZone>) = match a {
         Access::Daemon(mut c) => {
             let (from_ms, to_ms) = metrics_range(&LocalZone, None, day, from, to)?;
             let v = call(
@@ -980,7 +1047,9 @@ fn cmd_metrics(
 }
 
 fn cmd_timeline(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
-    let (segs, tz): (Vec<Segment>, Box<dyn TimeZone>) = match access(cli)? {
+    let mut a = access(cli)?;
+    let day = resolve_last_day(cli, &mut a, day)?;
+    let (segs, tz): (Vec<Segment>, Box<dyn TimeZone>) = match a {
         Access::Daemon(mut c) => {
             let date = match day {
                 Some(d) => parse_day(&LocalZone, &d)?,
@@ -1233,22 +1302,107 @@ fn print_daemon_status(st: &StatusReport) {
         st.signals, st.dropped_paused, st.dropped_locked
     );
     if let Some(w) = &st.watcher {
-        println!(
-            "watcher: {} ticks (longest gap {} ms, {} late), {} app switches, {} window reads ({} failed), {} windows never read (browsers, excluded apps), {} clock jumps",
-            w["ticks"], w["max_tick_gap_ms"], w["late_ticks"], w["activations"], w["window_reads"],
-            w["window_read_failures"], w["windows_not_read"], w["clock_jumps"]
+        println!("{}", watcher_line(w));
+    }
+}
+
+/// The watcher's line of `kudu status`. A gap between ticks across a sleep is the sleep; the
+/// awake gap is the timer's own lateness, which the core's 5 s pulse must cover.
+fn watcher_line(w: &serde_json::Value) -> String {
+    let n = |k: &str| w[k].as_i64().unwrap_or(0);
+    let mut line = format!("watcher: {} ticks", n("ticks"));
+    if w.get("max_awake_gap_ms").is_some() {
+        line += &format!(
+            " (longest gap {}, {} while awake; {} late, {} while awake), {} sleeps, {} wakes",
+            render::duration_ms(n("max_tick_gap_ms")),
+            render::duration_ms(n("max_awake_gap_ms")),
+            n("late_ticks"),
+            n("late_awake_ticks"),
+            n("sleeps"),
+            n("wakes"),
+        );
+        if n("wakes_without_sleep") > 0 || n("wakes_at_unlock") > 0 {
+            line += &format!(
+                " ({} without a sleep, {} found at the unlock)",
+                n("wakes_without_sleep"),
+                n("wakes_at_unlock")
+            );
+        }
+    } else {
+        // A daemon from before I2b.
+        line += &format!(
+            " (longest gap {}, {} late)",
+            render::duration_ms(n("max_tick_gap_ms")),
+            n("late_ticks")
         );
     }
+    line += &format!(
+        ", {} app switches, {} window reads ({} failed), {} windows never read (browsers, excluded apps), {} clock jumps",
+        n("activations"),
+        n("window_reads"),
+        n("window_read_failures"),
+        n("windows_not_read"),
+        n("clock_jumps")
+    );
+    line
+}
+
+/// The store's files on disk: the database and SQLite's companions beside it. The default
+/// data folder holds nothing else with any size (a lock file and the socket, both empty), so
+/// this is the data folder's size.
+struct DiskUse {
+    total_bytes: u64,
+    database_bytes: u64,
+    wal_bytes: u64,
+    shm_bytes: u64,
+}
+
+fn disk_use(db: &std::path::Path) -> DiskUse {
+    let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let files = kudu_core::store::database_files(db);
+    let sizes: Vec<u64> = files.iter().map(|p| size(p)).collect();
+    DiskUse {
+        total_bytes: sizes.iter().sum(),
+        database_bytes: sizes[0],
+        wal_bytes: sizes[1],
+        shm_bytes: sizes[2],
+    }
+}
+
+impl DiskUse {
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "total_bytes": self.total_bytes,
+            "database_bytes": self.database_bytes,
+            "wal_bytes": self.wal_bytes,
+            "shm_bytes": self.shm_bytes,
+        })
+    }
+}
+
+fn disk_line(d: &DiskUse) -> String {
+    format!(
+        "disk: {} (database {}, WAL {}, shared memory {})",
+        render::bytes(d.total_bytes),
+        render::bytes(d.database_bytes),
+        render::bytes(d.wal_bytes),
+        render::bytes(d.shm_bytes)
+    )
 }
 
 fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
     if let Some(mut c) = daemon_client(cli)? {
-        let v = call(&mut c, Request::Status)?;
+        let mut v = call(&mut c, Request::Status)?;
         if json {
+            if let Some(db) = v["db"].as_str() {
+                let d = disk_use(std::path::Path::new(db));
+                v["disk"] = d.json();
+            }
             println!("{}", serde_json::to_string_pretty(&v)?);
         } else {
             let st: StatusReport = serde_json::from_value(v)?;
             print_daemon_status(&st);
+            println!("{}", disk_line(&disk_use(std::path::Path::new(&st.db))));
             let s: SettingsReport = serde_json::from_value(call(&mut c, Request::Settings)?)?;
             print_settings(&s);
             print_old_install();
@@ -1263,7 +1417,12 @@ fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
     if json {
         println!(
             "{}",
-            serde_json::json!({ "daemon": null, "db": paths.db, "exists": exists })
+            serde_json::json!({
+                "daemon": null,
+                "db": paths.db,
+                "exists": exists,
+                "disk": disk_use(&paths.db).json(),
+            })
         );
         return Ok(());
     }
@@ -1272,6 +1431,7 @@ fn cmd_status(cli: &Cli, json: bool) -> CliResult<()> {
     println!("db: {}", paths.db.display());
     println!("key store: {}", keys.describe());
     println!("exists: {exists}");
+    println!("{}", disk_line(&disk_use(&paths.db)));
     if !exists {
         return Ok(());
     }
@@ -1518,4 +1678,52 @@ fn cmd_brand(shell: bool, json: bool) -> CliResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kudu_core::time::FixedOffset;
+    use std::collections::BTreeMap;
+
+    fn at(tz: &dyn TimeZone, date: &str, hour: Ms, min: Ms) -> Ms {
+        local_midnight(tz, Date::parse(date).unwrap()) + hour * HOUR_MS + min * 60_000
+    }
+
+    /// Ahmad's first night: work on the 14th from 20:00, past midnight, the report at 01:54
+    /// on the 15th. `last` is the 14th, though the 15th already has activity.
+    #[test]
+    fn last_day_after_midnight_is_the_evening_just_worked() {
+        let tz = FixedOffset::minutes(120);
+        let now = at(&tz, "2026-10-15", 1, 54);
+        let (latest, from, to) = last_day_window(&tz, now);
+        assert_eq!(latest.to_string(), "2026-10-14");
+        assert_eq!(to, at(&tz, "2026-10-15", 0, 0));
+        assert_eq!(from, at(&tz, "2026-10-01", 0, 0), "two weeks back");
+        let active: BTreeMap<String, Ms> = [
+            ("2026-10-14".to_string(), 90 * 60_000),
+            ("2026-10-15".to_string(), 69 * 60_000),
+        ]
+        .into();
+        assert_eq!(pick_last_day(latest, &active).to_string(), "2026-10-14");
+        // From 05:00 the 15th is the day.
+        let (latest, _, _) = last_day_window(&tz, at(&tz, "2026-10-15", 5, 0));
+        assert_eq!(pick_last_day(latest, &active).to_string(), "2026-10-15");
+    }
+
+    #[test]
+    fn last_day_passes_over_days_without_activity() {
+        let latest = Date::parse("2026-10-19").unwrap(); // a Monday morning, nothing yet
+        let active: BTreeMap<String, Ms> = [
+            ("2026-10-16".to_string(), 3_600_000),
+            ("2026-10-17".to_string(), 0),
+        ]
+        .into();
+        assert_eq!(pick_last_day(latest, &active).to_string(), "2026-10-16");
+        assert_eq!(
+            pick_last_day(latest, &BTreeMap::new()).to_string(),
+            "2026-10-19",
+            "no activity at all: the latest day"
+        );
+    }
 }

@@ -11,7 +11,8 @@
 //! 2. **No old name anywhere a person or a machine sees it**: every text file the repository
 //!    holds (git's index), comments, docs and file names included. The only exceptions are the
 //!    `LEGACY_*` constants in `crates/brand/src/lib.rs`, the session reports in `docs/sessions/`
-//!    (history) and `claude/` (the owner's own docs).
+//!    (history), `claude/` (the owner's own docs) and `docs/dogfood.md` (real days' output,
+//!    which names the Mac's repository folder by its codename).
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
     let excepted = |rel: &str| {
         rel.starts_with("claude/")
             || rel.starts_with("docs/sessions/")
+            || rel == "docs/dogfood.md"
             || rel.split('/').any(skipped_dir)
             || rel.ends_with(".DS_Store")
     };

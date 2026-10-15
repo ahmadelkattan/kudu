@@ -9,6 +9,7 @@ use kudu_core::key::{DevFileKeyProvider, Key, KeyProvider, MemoryKeyProvider};
 use kudu_core::metrics::{self, MetricsConfig};
 use kudu_core::model::EventData;
 use kudu_core::recorder::Recorder;
+use kudu_core::segments::State;
 use kudu_core::store::{database_files, wipe, Store, MIGRATIONS};
 use kudu_core::time::{FixedOffset, HOUR_MS, MINUTE_MS};
 use kudu_core::Error;
@@ -377,6 +378,142 @@ fn the_writer_stores_exactly_what_the_heartbeat_rules_say() {
         .filter(|e| e.event.end > T0 + 120_000 && e.event.start < T0 + 180_000)
         .collect();
     assert!(inside.is_empty(), "stored while locked: {inside:?}");
+}
+
+/// The 14 Oct lid close, in the order and with the timing the watcher sent it (sleep, then
+/// the lock 1.5 s later, the daemon's once-a-second ticks until the machine really slept,
+/// the wake, the unlock 14.3 s later): asleep, then locked, then active again, with no
+/// untracked or idle second between, and nothing stored while asleep or locked.
+#[test]
+fn a_real_lid_close_is_asleep_then_locked_then_active() {
+    const GAP: Ms = 8_045_737;
+    let (_dir, path) = temp_db();
+    let mut rec =
+        Recorder::new(Store::open_with_key(&path, &Key::generate().unwrap()).unwrap()).unwrap();
+    work(&mut rec, T0, 10, "claude", "Claude");
+    let (sleep, lock) = (T0 + 10_880, T0 + 12_408);
+    feed(&mut rec, [system(sleep, SystemTransition::Sleep)]);
+    feed(&mut rec, [system(lock, SystemTransition::Lock)]);
+    for s in 11..=42 {
+        // The watcher stops sending, but the recorder still ticks and flushes.
+        rec.tick(T0 + s * 1000).unwrap();
+        rec.flush().unwrap();
+    }
+    let resumed = T0 + 42_000 + GAP;
+    for s in 0..=3 {
+        rec.tick(resumed + s * 1000).unwrap();
+        rec.flush().unwrap();
+    }
+    let woke = resumed + 3_716;
+    let unlocked = woke + 14_345;
+    feed(&mut rec, [system(woke, SystemTransition::Wake)]);
+    feed(&mut rec, [system(unlocked, SystemTransition::Unlock)]);
+    work(&mut rec, unlocked, 10, "claude", "Claude");
+    let store = rec.into_store().unwrap();
+
+    let to = unlocked + 9_000;
+    let segs = metrics::timeline(&store, HOST, T0, to).unwrap();
+    let states: Vec<(Ms, Ms, State)> = segs.iter().map(|s| (s.start, s.end, s.state)).collect();
+    assert_eq!(
+        states,
+        vec![
+            (T0, sleep, State::Active),
+            (sleep, woke, State::Asleep),
+            (woke, unlocked, State::Locked),
+            (unlocked, to, State::Active),
+        ]
+    );
+    let m = metrics::compute(
+        &store,
+        HOST,
+        T0,
+        to,
+        &MetricsConfig::default(),
+        &FixedOffset::UTC,
+    )
+    .unwrap();
+    assert_eq!(m.asleep_ms, woke - sleep, "2 h 14 m asleep");
+    assert_eq!(m.locked_ms, unlocked - woke, "14.3 s at the lock screen");
+    assert_eq!(m.active_ms, (sleep - T0) + 9_000);
+    // The sleep is stored in hour-long pieces, and the lock under it from its own instant.
+    let system: Vec<(Ms, Ms, EventData)> = store
+        .events(HOST, T0, to)
+        .unwrap()
+        .into_iter()
+        .filter(|e| matches!(e.event.data, EventData::Asleep | EventData::Locked))
+        .map(|e| (e.event.start, e.event.end, e.event.data))
+        .collect();
+    let total =
+        |d: EventData| -> Ms { system.iter().filter(|e| e.2 == d).map(|e| e.1 - e.0).sum() };
+    assert_eq!(total(EventData::Asleep), woke - sleep);
+    assert_eq!(total(EventData::Locked), unlocked - lock);
+    assert!(system.iter().all(|e| e.1 - e.0 <= HOUR_MS));
+}
+
+/// The WAL stays small: the checkpoint runs every ~100 pages, and a WAL a large transaction
+/// grew is cut back to the limit at the next write after its checkpoint. On the first real day
+/// the WAL was 3.9 MB beside a 92 KB database.
+#[test]
+fn the_wal_stays_small_after_checkpoints() {
+    use kudu_core::store::{JOURNAL_SIZE_LIMIT_BYTES, WAL_AUTOCHECKPOINT_PAGES};
+    let (_dir, path) = temp_db();
+    let wal = database_files(&path)[1].clone();
+    let size = |p: &PathBuf| std::fs::metadata(p).map(|m| m.len() as i64).unwrap_or(0);
+    let store = Store::open_with_key(&path, &Key::generate().unwrap()).unwrap();
+    let mut rec = Recorder::new(store).unwrap();
+
+    // A day's pattern: a switch every few seconds, flushed every second. Far more pages than
+    // the default checkpoint's 1000.
+    let mut max_wal = 0;
+    for s in 0..1_500i64 {
+        let ts = T0 + s * 1000;
+        let app = format!("app{}", (s / 3) % 7);
+        feed(
+            &mut rec,
+            [app_hb(ts, &app), window_hb(ts, &app, &app, None, false)],
+        );
+        rec.flush().unwrap();
+        max_wal = max_wal.max(size(&wal));
+    }
+    let pages = rec.store().pages_written();
+    assert!(
+        pages > 1_200,
+        "the test must write past the default checkpoint: {pages}"
+    );
+    assert!(
+        max_wal <= JOURNAL_SIZE_LIMIT_BYTES,
+        "the WAL reached {max_wal} bytes"
+    );
+
+    // One large transaction (thousands of events in one flush) grows the WAL past the limit;
+    // the next writes after its checkpoint cut it back.
+    let long = "x".repeat(300);
+    for s in 0..4_000i64 {
+        let ts = T0 + 2_000_000 + s * 1000;
+        let title = format!("bulk {s} {long}");
+        feed(&mut rec, [window_hb(ts, "bulk", &title, None, false)]);
+    }
+    rec.flush().unwrap();
+    let grown = size(&wal);
+    assert!(grown > JOURNAL_SIZE_LIMIT_BYTES, "precondition: {grown}");
+    work(&mut rec, T0 + 7_000_000, 5, "a", "A");
+    let after = size(&wal);
+    assert!(
+        after <= JOURNAL_SIZE_LIMIT_BYTES,
+        "the WAL stayed at {after} bytes (was {grown})"
+    );
+    let store = rec.into_store().unwrap();
+    store.integrity_check().unwrap();
+    // The behaviour above is the test; the settings are checked last, so a missing one is
+    // caught by what it does.
+    assert_eq!(
+        store.pragma("wal_autocheckpoint").unwrap(),
+        WAL_AUTOCHECKPOINT_PAGES.to_string()
+    );
+    assert_eq!(
+        store.pragma("journal_size_limit").unwrap(),
+        JOURNAL_SIZE_LIMIT_BYTES.to_string()
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@ use crate::personas::{at, working_hours_mon_fri, Built, Clock, ContentPair};
 use crate::rng::Rng;
 use crate::Settings;
 
-const CHROME: App = App::new("com.google.Chrome", "Google Chrome", "com.google.chrome");
+const CHROME: App = App::browser("com.google.Chrome", "Google Chrome", "com.google.chrome");
 const WORD: App = App::new("com.microsoft.Word", "Microsoft Word", "com.microsoft.word");
 const FIGMA: App = App::new("com.figma.Desktop", "Figma", "com.figma.desktop");
 const MAIL: App = App::new("com.apple.mail", "Mail", "com.apple.mail");
@@ -153,7 +153,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "https://mail.google.com/mail/u/0/#inbox",
             "Inbox - sam.freeman.4420@example.com - Gmail",
             Expect::url("https://mail.google.com/mail/u/0/", "mail.google.com"),
-        ),
+        )
+        .stored_title("Inbox - [email] - Gmail"),
     );
     planted.push("sam.freeman.4420@example.com".to_string());
     must_appear.push("Inbox - [email] - Gmail".to_string());
@@ -164,7 +165,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Invoice_4111 1111 1111 1111.docx",
             Expect::doc("/Users/sam/Clients/Globex/Invoice.docx"),
         )
-        .with_path("/Users/sam/Clients/Globex/Invoice.docx"),
+        .with_path("/Users/sam/Clients/Globex/Invoice.docx")
+        .stored_title("Invoice_[number].docx"),
     );
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Invoice_[number].docx".to_string());
@@ -187,7 +189,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "SSN_048223371_backup.docx",
             Expect::doc("/Users/sam/Clients/Globex/SSN_[number]_backup.docx"),
         )
-        .with_path("/Users/sam/Clients/Globex/SSN_048223371_backup.docx"),
+        .with_path("/Users/sam/Clients/Globex/SSN_048223371_backup.docx")
+        .stored_title("SSN_[number]_backup.docx"),
     );
     planted.push("/Users/sam/Clients/Globex/SSN_048223371_backup.docx".to_string());
     must_appear.push("/Users/sam/Clients/Globex/SSN_[number]_backup.docx".to_string());

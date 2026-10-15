@@ -66,6 +66,23 @@ pub const MIGRATIONS: &[&str] = &[
 
 const _: () = assert!(MAX_EVENT_MS == 3_600_000, "keep the schema CHECK in step");
 
+/// SQLite checkpoints the WAL into the database once it holds this many pages. Its default,
+/// 1000 pages, kept a 3.9 MB WAL beside a 92 KB database on the first real day. At that day's
+/// 45 pages a minute, 100 pages is a checkpoint every two minutes or so, run inside a flush the
+/// daemon makes anyway: no wakeup of its own.
+pub const WAL_AUTOCHECKPOINT_PAGES: i64 = 100;
+
+/// After a checkpoint, the write that starts the WAL over truncates it to this size if it grew
+/// past it (one large delete, or a checkpoint that couldn't finish). Above the steady state, so
+/// the steady state never truncates.
+pub const JOURNAL_SIZE_LIMIT_BYTES: i64 = 512 * 1024;
+
+/// A WAL frame is a 4 KiB page and a 24-byte header; a flush adds well under 20 pages.
+const _: () = assert!(
+    (WAL_AUTOCHECKPOINT_PAGES + 20) * (4096 + 24) + 32 <= JOURNAL_SIZE_LIMIT_BYTES,
+    "the steady-state WAL must fit under the limit"
+);
+
 const EVENT_COLUMNS: &str =
     "id, bucket_id, start_ms, end_ms, kind, app_id, app_name, title, doc, url, domain, flags, value";
 
@@ -189,12 +206,14 @@ impl Store {
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::Invalid(format!("could not enable WAL (got {mode})")));
         }
-        conn.execute_batch(
+        conn.execute_batch(&format!(
             "PRAGMA synchronous = NORMAL;
              PRAGMA secure_delete = ON;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
-        )?;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA wal_autocheckpoint = {WAL_AUTOCHECKPOINT_PAGES};
+             PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
+        ))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let mut store = Store {
             conn,

@@ -64,7 +64,8 @@ For an `active` instant `t`:
   otherwise none.
 - **domain**: the browser event's domain; otherwise the window's domain if the window is used;
   otherwise none.
-- **title**: the window's title if used; otherwise the browser event's title. (Display only.)
+- **title**: the window's title if used; otherwise the browser event's title. (For display, and
+  for the focus blocks' window fallback.)
 
 A **segment** is a maximal interval with the same state and attributes. Every metric below is a
 sum or scan over segments; equivalently, over instants.
@@ -99,27 +100,57 @@ So `sum(per_app_ms) = active_ms - excluded_ms`.
 
 ### Focus blocks
 
-An instant is **in document D** when it is `active` and attributed to doc `D`.
+Focus is continuous time on one **subject**. Every `active` instant has at most one:
+
+- **document D**, when the instant is attributed to doc `D` (§1.3);
+- otherwise **window (A, T)**, when its title `T` (§1.3) is not empty, with `A` its app. This is
+  the fallback for apps whose windows have no document: chat apps, AI chat apps, mail. The
+  Claude desktop app's window is always titled "Claude", so its time is one subject;
+- otherwise none: an empty title (a browser's hidden page, Finder's desktop), no window (no
+  Accessibility grant), and `excluded` time.
+
+An instant is **in subject S** when it is `active` and its subject is `S`.
 
 Blocks are found by one scan forward through the range:
 
-1. Find the first instant at or after the scan position that is in some document. Call it `s`
-   and its document `D`. If there is none, stop.
-2. Let `e` be the end of the run of instants in `D` that starts at `s`.
-3. Look at the **interruption** after `e`: the time from `e` to the next instant in `D`, `n`.
+1. Find the first instant at or after the scan position that is in some subject. Call it `s`
+   and its subject `S`. If there is none, stop.
+2. Let `e` be the end of the run of instants in `S` that starts at `s`.
+3. Look at the **interruption** after `e`: the time from `e` to the next instant in `S`, `n`.
    If `n` exists, `n - e` is under the interruption limit, and no instant in `[e, n)` is
-   `locked` or `asleep`, the block continues: set `e` to the end of the run in `D` starting at `n`
-   and repeat this step. Otherwise the block is `[s, e)` for document `D`.
+   `locked` or `asleep`, the block continues: set `e` to the end of the run in `S` starting at `n`
+   and repeat this step. Otherwise the block is `[s, e)` for subject `S`.
 4. Continue the scan from `e`.
 
-Interruptions can be anything that is not `D`: another document or app, idle time, excluded or
-untracked time. Locking or sleeping always ends a block.
+Interruptions can be anything that is not `S`: another document, window or app, idle time,
+excluded or untracked time. Locking or sleeping always ends a block.
 
 | metric | definition |
 |---|---|
-| block `focus_ms` | duration of instants in `D` within `[s, e)` (interruptions don't count) |
+| block subject | `doc` for a document block; `app` and `title` for a window block |
+| block `focus_ms` | duration of instants in `S` within `[s, e)` (interruptions don't count) |
 | `focus_blocks` | blocks with `focus_ms` at least the shortest-block setting, in time order |
 | `longest_focus` | the block with the largest `focus_ms` among *all* blocks; on a tie, the earliest |
+
+**Why the window fallback is this one (I2b, from the first real day).** 66 minutes in the
+Claude desktop app counted as no focus at all, because its windows have no document.
+- **The same rule for both kinds.** The interruption limit, the shortest block and "a lock or
+  sleep ends it" are the ones documents use, so a window block and a document block mean the
+  same thing and compare. One scan finds both.
+- **The window's title, not the app alone.** The title is the finest identity we keep. Where an
+  app names the conversation in it (Slack's channel, Mail's message, Teams' chat), moving to
+  another conversation for longer than the limit is a switch, as moving to another document
+  is. Where the title never changes (Claude's "Claude"), the subject is in effect the app.
+- **A document always wins.** An instant has one subject, so no time counts in two blocks.
+  Terminal reports its working folder as the document on macOS, so it already counts by
+  folder.
+- **An empty title is no subject.** It says nothing about what was in front: browsers fail
+  closed until the extension (I4) gives their pages a URL, which is then the document. Counting
+  whole-app time there would make every long browsing stretch "focus".
+
+Known limits: a meeting app with a steady title (Zoom's "Zoom Meeting") counts as focus; the
+calendar's meeting load (I6) is the place to take meetings out. A title that changes by itself
+(a timer, a progress count) splits its window into many short subjects.
 
 ### Rhythm
 
@@ -145,5 +176,6 @@ Contexts arrive in I5. The table and the query exist now and stay empty by defau
   sampling error. Fixtures align everything to whole seconds, so replay is exact.
 - The time-zone provider is asked for the offset at each instant, so a DST change inside a range
   is handled. Travel is not modelled yet.
-- Focus is per document. A developer moving between files of one repository breaks blocks; I5's
-  contexts are the place to add "focus per context".
+- Focus is per document, or per window when there is no document. A developer moving between
+  files of one repository breaks blocks; I5's contexts are the place to add "focus per
+  context".

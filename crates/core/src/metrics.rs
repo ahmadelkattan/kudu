@@ -27,9 +27,17 @@ impl Default for MetricsConfig {
     }
 }
 
+/// A focus block (`docs/METRICS.md` §2): on a document, or, for a window without one, on its
+/// app and title.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusBlock {
-    pub doc: String,
+    /// The document, for a document block.
+    pub doc: Option<String>,
+    /// The app and the window's title, for a window block.
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
     pub start: Ms,
     pub end: Ms,
     pub focus_ms: Ms,
@@ -211,9 +219,22 @@ pub fn from_segments(
     m
 }
 
-fn in_doc(s: &Segment) -> Option<&str> {
-    match s.state {
-        State::Active => s.doc.as_deref(),
+/// What an active instant is focused on: its document, or else its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Subject<'a> {
+    Doc(&'a str),
+    Window { app: &'a str, title: &'a str },
+}
+
+fn subject(s: &Segment) -> Option<Subject<'_>> {
+    if s.state != State::Active {
+        return None;
+    }
+    if let Some(doc) = s.doc.as_deref() {
+        return Some(Subject::Doc(doc));
+    }
+    match (s.app.as_deref(), s.title.as_deref()) {
+        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title }),
         _ => None,
     }
 }
@@ -223,7 +244,7 @@ pub fn focus_blocks(segs: &[Segment], max_interruption: Ms) -> Vec<FocusBlock> {
     let mut blocks = Vec::new();
     let mut i = 0;
     while i < segs.len() {
-        let Some(doc) = in_doc(&segs[i]) else {
+        let Some(subj) = subject(&segs[i]) else {
             i += 1;
             continue;
         };
@@ -232,7 +253,7 @@ pub fn focus_blocks(segs: &[Segment], max_interruption: Ms) -> Vec<FocusBlock> {
         let mut focus = segs[i].duration();
         let mut last = i;
         loop {
-            // Find the next instant in `doc`, giving up once the interruption is too long or
+            // Find the next instant in `subj`, giving up once the interruption is too long or
             // crosses a lock or sleep.
             let mut k = last + 1;
             let mut next = None;
@@ -243,7 +264,7 @@ pub fn focus_blocks(segs: &[Segment], max_interruption: Ms) -> Vec<FocusBlock> {
                 {
                     break;
                 }
-                if in_doc(s) == Some(doc) {
+                if subject(s) == Some(subj) {
                     next = Some(k);
                     break;
                 }
@@ -258,8 +279,16 @@ pub fn focus_blocks(segs: &[Segment], max_interruption: Ms) -> Vec<FocusBlock> {
                 None => break,
             }
         }
+        let (doc, app, title) = match subj {
+            Subject::Doc(d) => (Some(d.to_string()), None, None),
+            Subject::Window { app, title } => {
+                (None, Some(app.to_string()), Some(title.to_string()))
+            }
+        };
         blocks.push(FocusBlock {
-            doc: doc.to_string(),
+            doc,
+            app,
+            title,
             start,
             end,
             focus_ms: focus,
@@ -375,10 +404,110 @@ mod tests {
         let b = focus_blocks(&segs, 2 * M);
         assert_eq!(
             b.iter()
-                .map(|b| (b.doc.as_str(), b.focus_ms))
+                .map(|b| (b.doc.as_deref().unwrap(), b.focus_ms))
                 .collect::<Vec<_>>(),
             vec![("A", 19 * M), ("B", 20 * M)]
         );
+    }
+
+    fn win(start: Ms, end: Ms, app: &str, title: &str) -> Segment {
+        Segment {
+            title: Some(title.into()),
+            ..active(start, end, app, None)
+        }
+    }
+
+    type Subject<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, Ms);
+
+    fn subjects(b: &[FocusBlock]) -> Vec<Subject<'_>> {
+        b.iter()
+            .map(|b| {
+                (
+                    b.doc.as_deref(),
+                    b.app.as_deref(),
+                    b.title.as_deref(),
+                    b.focus_ms,
+                )
+            })
+            .collect()
+    }
+
+    /// The first real day: the Claude app's window is always "Claude" and has no document,
+    /// with glances at Safari (its page hidden, so its title is empty) in between.
+    #[test]
+    fn a_window_without_a_document_is_focus_on_its_app_and_title() {
+        const S: Ms = SECOND_MS;
+        let segs = [
+            win(0, 23 * M, "com.anthropic.claudefordesktop", "Claude"),
+            win(23 * M, 23 * M + 94 * S, "com.apple.safari", ""), // 94 s: under the limit
+            win(
+                23 * M + 94 * S,
+                30 * M,
+                "com.anthropic.claudefordesktop",
+                "Claude",
+            ),
+            win(30 * M, 30 * M + 17 * S, "com.apple.safari", ""),
+            win(
+                30 * M + 17 * S,
+                41 * M,
+                "com.anthropic.claudefordesktop",
+                "Claude",
+            ),
+            other(41 * M, 51 * M, State::Idle),
+        ];
+        let b = focus_blocks(&segs, 2 * M);
+        assert_eq!(
+            subjects(&b),
+            vec![(
+                None,
+                Some("com.anthropic.claudefordesktop"),
+                Some("Claude"),
+                41 * M - 111 * S
+            )],
+            "one window block; the hidden pages are interruptions, never a subject"
+        );
+        assert_eq!((b[0].start, b[0].end), (0, 41 * M));
+    }
+
+    #[test]
+    fn a_document_wins_over_its_window_title() {
+        let mut seg = win(0, 20 * M, "com.apple.terminal", "bash — 80×24");
+        seg.doc = Some("/Users/a/widgets".into());
+        let b = focus_blocks(&[seg], 2 * M);
+        assert_eq!(
+            subjects(&b),
+            vec![(Some("/Users/a/widgets"), None, None, 20 * M)]
+        );
+    }
+
+    #[test]
+    fn another_title_of_the_same_app_is_another_window() {
+        let segs = [
+            win(0, 10 * M, "slack", "#general"),
+            win(10 * M, 11 * M, "slack", "#random"), // 60 s: absorbed
+            win(11 * M, 15 * M, "slack", "#general"),
+            win(15 * M, 18 * M, "slack", "#random"), // 3 min: #general's block ends
+            win(18 * M, 19 * M, "slack", "#general"),
+        ];
+        let b = focus_blocks(&segs, 2 * M);
+        assert_eq!(
+            subjects(&b),
+            vec![
+                (None, Some("slack"), Some("#general"), 14 * M),
+                (None, Some("slack"), Some("#random"), 3 * M),
+                (None, Some("slack"), Some("#general"), M),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_title_or_no_window_is_no_subject() {
+        let segs = [
+            win(0, 30 * M, "com.apple.safari", ""),
+            active(30 * M, 60 * M, "com.apple.textedit", None), // no Accessibility: no window
+            other(60 * M, 90 * M, State::Excluded),
+        ];
+        assert!(focus_blocks(&segs, 2 * M).is_empty());
     }
 
     #[test]

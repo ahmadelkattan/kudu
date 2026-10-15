@@ -8,7 +8,7 @@ use crate::Settings;
 const OUTLOOK: App = App::new("OUTLOOK.EXE", "Microsoft Outlook", "outlook.exe");
 const TEAMS: App = App::new("ms-teams.exe", "Microsoft Teams", "ms-teams.exe");
 const EXCEL: App = App::new("EXCEL.EXE", "Microsoft Excel", "excel.exe");
-const EDGE: App = App::new("MSEDGE.EXE", "Microsoft Edge", "msedge.exe");
+const EDGE: App = App::browser("MSEDGE.EXE", "Microsoft Edge", "msedge.exe");
 const BITWARDEN: App = App::excluded("Bitwarden.exe", "Bitwarden", "bitwarden.exe");
 
 pub(crate) fn build(seed: u64) -> Built {
@@ -97,11 +97,14 @@ pub(crate) fn build(seed: u64) -> Built {
     );
     planted.push("PLANTED-BOA-7743".to_string());
 
-    let email_trap = ContentPair::app(WindowContent::new(
-        &OUTLOOK,
-        "Inbox - FW: Contract alex.morgan.5512@example.com - Outlook",
-        Expect::none(),
-    ));
+    let email_trap = ContentPair::app(
+        WindowContent::new(
+            &OUTLOOK,
+            "Inbox - FW: Contract alex.morgan.5512@example.com - Outlook",
+            Expect::none(),
+        )
+        .stored_title("Inbox - FW: Contract [email] - Outlook"),
+    );
     planted.push("alex.morgan.5512@example.com".to_string());
     must_appear.push("Inbox - FW: Contract [email] - Outlook".to_string());
 
@@ -111,7 +114,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Statement_4111 1111 1111 1111.xlsx",
             Expect::doc("C:\\Users\\alex\\Documents\\Statement.xlsx"),
         )
-        .with_path("C:\\Users\\alex\\Documents\\Statement.xlsx"),
+        .with_path("C:\\Users\\alex\\Documents\\Statement.xlsx")
+        .stored_title("Statement_[number].xlsx"),
     );
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Statement_[number].xlsx".to_string());
@@ -134,7 +138,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Payroll_559412233.xlsx",
             Expect::doc("C:\\Users\\alex\\Documents\\Payroll_[number].xlsx"),
         )
-        .with_path("C:\\Users\\alex\\Documents\\Payroll_559412233.xlsx"),
+        .with_path("C:\\Users\\alex\\Documents\\Payroll_559412233.xlsx")
+        .stored_title("Payroll_[number].xlsx"),
     );
     planted.push("C:\\Users\\alex\\Documents\\Payroll_559412233.xlsx".to_string());
     must_appear.push("C:\\Users\\alex\\Documents\\Payroll_[number].xlsx".to_string());

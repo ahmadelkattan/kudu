@@ -107,7 +107,11 @@ touches stored data (docs/BRAND.md).
 | `Wake` | the `asleep` event ends at `ts` |
 | `ClockJump { delta }` | every open heartbeat event closes (extended to `ts` only if `L.end < ts <= L.end + P`); a zero-length marker records `delta` |
 
-`Unlock` without a `Lock`, and `Wake` without a `Sleep`, are ignored. Lock and sleep can overlap.
+`Unlock` without a `Lock`, and `Wake` without a `Sleep`, are ignored. Lock and sleep can overlap,
+in either order: closing a Mac's lid sends `Sleep` and then `Lock` 1.5 s later; the Apple menu's
+Sleep on a locked screen sends `Lock` first. The watcher sends `Wake` before an `Unlock` if its
+wake notification never came (nobody unlocks a sleeping machine), so a missed wake can't stop
+recording past the next unlock (docs/MACOS_SIGNALS.md).
 While the host is locked or asleep the core stores nothing from watchers: a locked screen shows
 nothing, so nothing is recorded.
 

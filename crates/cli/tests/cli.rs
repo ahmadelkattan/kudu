@@ -209,3 +209,35 @@ fn status_names_the_old_install() {
         assert!(text.contains(&part), "{part} in:\n{text}");
     }
 }
+
+#[test]
+fn status_reports_the_stores_disk_use() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run(dir.path(), &["ingest", "--persona", "employee"])
+        .status
+        .success());
+    let db = std::fs::metadata(dir.path().join(kudu_brand::DB_FILE))
+        .unwrap()
+        .len();
+    let out = run(dir.path(), &["status"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("disk: "))
+        .unwrap_or_else(|| panic!("no disk line: {text}"));
+    assert!(
+        line.contains("(database ") && line.contains(", WAL "),
+        "{line}"
+    );
+
+    let out = run(dir.path(), &["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let d = &v["disk"];
+    assert_eq!(d["database_bytes"].as_u64(), Some(db), "{v}");
+    let parts: u64 = ["database_bytes", "wal_bytes", "shm_bytes"]
+        .iter()
+        .map(|k| d[*k].as_u64().unwrap())
+        .sum();
+    assert_eq!(d["total_bytes"].as_u64(), Some(parts));
+}

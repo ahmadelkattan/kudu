@@ -75,7 +75,13 @@ pub struct Settings {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusBlockKey {
-    pub doc: String,
+    /// The document, for a document block.
+    pub doc: Option<String>,
+    /// The app and the window's stored title, for a window block (METRICS.md §2).
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
     pub start_ms: i64,
     pub end_ms: i64,
     pub focus_ms: i64,

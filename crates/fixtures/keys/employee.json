@@ -408,70 +408,300 @@
   "after_hours_ms": 28707000,
   "focus_blocks": [
     {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791202447000,
+      "end_ms": 1791209390000,
+      "focus_ms": 6863000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791209690000,
+      "end_ms": 1791219600000,
+      "focus_ms": 9910000
+    },
+    {
       "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
+      "app": null,
+      "title": null,
       "start_ms": 1791222000000,
       "end_ms": 1791225350000,
       "focus_ms": 3300000
     },
     {
       "doc": "https://contoso.sharepoint.com/sites/finance/budget",
+      "app": null,
+      "title": null,
       "start_ms": 1791225350000,
       "end_ms": 1791226250000,
       "focus_ms": 900000
     },
     {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791226250000,
+      "end_ms": 1791228843000,
+      "focus_ms": 2593000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791228843000,
+      "end_ms": 1791237600000,
+      "focus_ms": 8757000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791288000000,
+      "end_ms": 1791288615000,
+      "focus_ms": 615000
+    },
+    {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791288867000,
+      "end_ms": 1791294871000,
+      "focus_ms": 5869000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791295171000,
+      "end_ms": 1791306000000,
+      "focus_ms": 10829000
+    },
+    {
       "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
+      "app": null,
+      "title": null,
       "start_ms": 1791308400000,
       "end_ms": 1791311750000,
       "focus_ms": 3300000
     },
     {
       "doc": "https://contoso.sharepoint.com/sites/finance/budget",
+      "app": null,
+      "title": null,
       "start_ms": 1791311750000,
       "end_ms": 1791312650000,
       "focus_ms": 900000
     },
     {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791312695000,
+      "end_ms": 1791315452000,
+      "focus_ms": 2757000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791315452000,
+      "end_ms": 1791324000000,
+      "focus_ms": 8548000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791374400000,
+      "end_ms": 1791375072000,
+      "focus_ms": 672000
+    },
+    {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791375345000,
+      "end_ms": 1791384340000,
+      "focus_ms": 8860000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791384640000,
+      "end_ms": 1791392400000,
+      "focus_ms": 7760000
+    },
+    {
       "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
+      "app": null,
+      "title": null,
       "start_ms": 1791394800000,
       "end_ms": 1791398150000,
       "focus_ms": 3300000
     },
     {
       "doc": "https://contoso.sharepoint.com/sites/finance/budget",
+      "app": null,
+      "title": null,
       "start_ms": 1791398150000,
       "end_ms": 1791399050000,
       "focus_ms": 900000
     },
     {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791399680000,
+      "end_ms": 1791402939000,
+      "focus_ms": 3259000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791402939000,
+      "end_ms": 1791410400000,
+      "focus_ms": 7461000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791460800000,
+      "end_ms": 1791461465000,
+      "focus_ms": 665000
+    },
+    {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791461793000,
+      "end_ms": 1791469354000,
+      "focus_ms": 7426000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791469654000,
+      "end_ms": 1791478800000,
+      "focus_ms": 9146000
+    },
+    {
       "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
+      "app": null,
+      "title": null,
       "start_ms": 1791481200000,
       "end_ms": 1791484550000,
       "focus_ms": 3300000
     },
     {
       "doc": "https://contoso.sharepoint.com/sites/finance/budget",
+      "app": null,
+      "title": null,
       "start_ms": 1791484550000,
       "end_ms": 1791485450000,
       "focus_ms": 900000
     },
     {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791485450000,
+      "end_ms": 1791486550000,
+      "focus_ms": 1100000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791486550000,
+      "end_ms": 1791496500000,
+      "focus_ms": 9950000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791546900000,
+      "end_ms": 1791547560000,
+      "focus_ms": 660000
+    },
+    {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791547826000,
+      "end_ms": 1791555156000,
+      "focus_ms": 7195000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791555456000,
+      "end_ms": 1791564900000,
+      "focus_ms": 9444000
+    },
+    {
       "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
+      "app": null,
+      "title": null,
       "start_ms": 1791567300000,
       "end_ms": 1791570650000,
       "focus_ms": 3300000
     },
     {
       "doc": "https://contoso.sharepoint.com/sites/finance/budget",
+      "app": null,
+      "title": null,
       "start_ms": 1791570650000,
       "end_ms": 1791571550000,
       "focus_ms": 900000
+    },
+    {
+      "doc": null,
+      "app": "ms-teams.exe",
+      "title": "Teams Meeting - Budget Review",
+      "start_ms": 1791571550000,
+      "end_ms": 1791573955000,
+      "focus_ms": 2405000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791574030000,
+      "end_ms": 1791582900000,
+      "focus_ms": 8870000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791633300000,
+      "end_ms": 1791633954000,
+      "focus_ms": 654000
+    },
+    {
+      "doc": null,
+      "app": "outlook.exe",
+      "title": "Inbox - Outlook",
+      "start_ms": 1791762940000,
+      "end_ms": 1791764440000,
+      "focus_ms": 1500000
     }
   ],
   "longest_focus": {
-    "doc": "C:\\Users\\alex\\Documents\\Q3 Forecast.xlsx",
-    "start_ms": 1791222000000,
-    "end_ms": 1791225350000,
-    "focus_ms": 3300000
+    "doc": null,
+    "app": "outlook.exe",
+    "title": "Inbox - Outlook",
+    "start_ms": 1791295171000,
+    "end_ms": 1791306000000,
+    "focus_ms": 10829000
   }
 }

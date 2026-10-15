@@ -66,7 +66,7 @@ fn merges_short_interruption_but_idle_ends_block() {
 
     assert_eq!(key.focus_blocks.len(), 1);
     let b = &key.focus_blocks[0];
-    assert_eq!(b.doc, "doc-a");
+    assert_eq!(b.doc.as_deref(), Some("doc-a"));
     assert_eq!(b.focus_ms, (600 + 300) * 1000);
     assert_eq!(b.start_ms, 0);
     assert_eq!(b.end_ms, (600 + 60 + 300) * 1000);
@@ -122,4 +122,37 @@ fn lock_always_ends_a_focus_block() {
     let longest = key.longest_focus.as_ref().unwrap();
     assert_eq!(longest.focus_ms, 300 * 1000);
     assert_eq!(longest.start_ms, 0); // tie -> earliest
+}
+
+const CLAUDE: App = App::new(
+    "com.anthropic.claudefordesktop",
+    "Claude",
+    "com.anthropic.claudefordesktop",
+);
+const SAFARI: App = App::browser("com.apple.Safari", "Safari", "com.apple.safari");
+
+/// The first real day's shape (METRICS.md §2's window fallback): the Claude app's window,
+/// "Claude", has no document but is one subject; Safari without its extension has its page
+/// hidden (an empty stored title), which is never a subject, only an interruption.
+#[test]
+fn a_window_without_a_document_is_focus_and_a_hidden_page_is_not() {
+    let claude = || WindowContent::new(&CLAUDE, "Claude", Expect::none());
+    let safari = || WindowContent::new(&SAFARI, "PLANTED page title - Safari", Expect::none());
+    let mut script = Script::new();
+    script.r#use(claude(), 600); // 10 min
+    script.r#use(safari(), 90); // 90 s: under the limit, the block continues
+    script.r#use(claude(), 300); // 5 min
+    script.r#use(safari(), 900); // 15 min of browsing: no block of its own
+
+    let tl = build_timeline(&script);
+    let key = compute_key(&tl, &settings(), "hand", 0, "h", 0, tl.total_real_ms);
+
+    assert_eq!(key.focus_blocks.len(), 1, "{:?}", key.focus_blocks);
+    let b = &key.focus_blocks[0];
+    assert_eq!(b.doc, None);
+    assert_eq!(b.app.as_deref(), Some("com.anthropic.claudefordesktop"));
+    assert_eq!(b.title.as_deref(), Some("Claude"));
+    assert_eq!((b.start_ms, b.end_ms), (0, (600 + 90 + 300) * 1000));
+    assert_eq!(b.focus_ms, (600 + 300) * 1000);
+    assert_eq!(key.longest_focus.as_ref(), Some(b));
 }

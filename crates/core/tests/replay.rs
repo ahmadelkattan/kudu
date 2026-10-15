@@ -32,6 +32,8 @@ fn config(w: &Week) -> MetricsConfig {
 fn block(b: &FocusBlock) -> FocusBlockKey {
     FocusBlockKey {
         doc: b.doc.clone(),
+        app: b.app.clone(),
+        title: b.title.clone(),
         start_ms: b.start,
         end_ms: b.end,
         focus_ms: b.focus_ms,

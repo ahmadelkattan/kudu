@@ -5,7 +5,7 @@ use crate::personas::{at, working_hours_mon_fri, Built, Clock, ContentPair};
 use crate::rng::Rng;
 use crate::Settings;
 
-const CHROME: App = App::new("com.google.Chrome", "Google Chrome", "com.google.chrome");
+const CHROME: App = App::browser("com.google.Chrome", "Google Chrome", "com.google.chrome");
 const SLACK: App = App::new(
     "com.tinyspeck.slackmacgap",
     "Slack",
@@ -201,7 +201,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "https://mail.google.com/mail/u/0/#inbox",
             "Inbox - jane.doe.7731@example.com - Gmail",
             Expect::url("https://mail.google.com/mail/u/0/", "mail.google.com"),
-        ),
+        )
+        .stored_title("Inbox - [email] - Gmail"),
     );
     planted.push("jane.doe.7731@example.com".to_string());
     must_appear.push("Inbox - [email] - Gmail".to_string());
@@ -212,7 +213,8 @@ pub(crate) fn build(seed: u64) -> Built {
             "Statement_4111 1111 1111 1111.pdf",
             Expect::doc("/Users/maya/Uni/Algorithms/Statement.pdf"),
         )
-        .with_path("/Users/maya/Uni/Algorithms/Statement.pdf"),
+        .with_path("/Users/maya/Uni/Algorithms/Statement.pdf")
+        .stored_title("Statement_[number].pdf"),
     );
     planted.push("4111 1111 1111 1111".to_string());
     must_appear.push("Statement_[number].pdf".to_string());

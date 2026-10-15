@@ -25,6 +25,7 @@ enum WinCell {
         app_id: &'static str,
         doc: Option<String>,
         domain: Option<String>,
+        title: String,
     },
 }
 
@@ -34,6 +35,7 @@ enum BrCell {
     Normal {
         doc: Option<String>,
         domain: Option<String>,
+        title: String,
     },
 }
 
@@ -134,6 +136,8 @@ enum State {
         app: &'static str,
         doc: Option<String>,
         domain: Option<String>,
+        /// METRICS.md §1.3's title: the window's if used, else the joined browser event's.
+        title: Option<String>,
     },
 }
 
@@ -177,6 +181,7 @@ pub(crate) fn compute_key(
                         app_id: content.window.app.expected_id,
                         doc: doc.clone(),
                         domain: domain.clone(),
+                        title: content.window.expected_title(),
                     },
                 };
                 win_raw.push((wall_s, wall_e, win_cell));
@@ -203,6 +208,7 @@ pub(crate) fn compute_key(
             Expect::Normal { doc, domain } => BrCell::Normal {
                 doc: doc.clone(),
                 domain: domain.clone(),
+                title: bc.expected_title(),
             },
         };
         br_raw.push((wall_s, wall_e, cell));
@@ -311,8 +317,13 @@ fn classify(
         _ => (None, None),
     };
     let browser_doc_domain = match joined_browser {
-        Some(BrCell::Normal { doc, domain }) => (doc.clone(), domain.clone()),
+        Some(BrCell::Normal { doc, domain, .. }) => (doc.clone(), domain.clone()),
         _ => (None, None),
+    };
+    let title = match (win_val, joined_browser) {
+        (Some(WinCell::Normal { title, .. }), _) if window_used => Some(title.clone()),
+        (_, Some(BrCell::Normal { title, .. })) => Some(title.clone()),
+        _ => None,
     };
 
     let doc = if window_used && window_doc_domain.0.is_some() {
@@ -330,6 +341,7 @@ fn classify(
         app: app_id,
         doc,
         domain,
+        title,
     }
 }
 
@@ -386,7 +398,9 @@ fn build_answer_key(
                 );
                 after_hours_ms += after_hours_overlap(s.start, s.end, settings);
             }
-            State::Active { app, doc, domain } => {
+            State::Active {
+                app, doc, domain, ..
+            } => {
                 active_ms += dur;
                 *per_app_ms.entry(app.to_string()).or_insert(0) += dur;
                 if let Some(d) = doc {
@@ -514,90 +528,97 @@ fn after_hours_overlap(start: i64, end: i64, settings: &Settings) -> i64 {
     total
 }
 
+/// What an active cell is focused on (METRICS.md §2): its document, or else its window's app
+/// and title when the title isn't empty.
+#[derive(Clone, PartialEq, Debug)]
+enum Subject<'a> {
+    Doc(&'a str),
+    Window(&'static str, &'a str),
+}
+
 fn scan_focus_blocks(
     slices: &[Slice],
     settings: &Settings,
 ) -> (Vec<FocusBlockKey>, Option<FocusBlockKey>) {
-    // Flatten to the sequence of (start, end, Option<doc>, is_lock_or_sleep) needed by the scan.
-    struct Doc<'a> {
+    // Flatten to the sequence of (start, end, Option<subject>, is_lock_or_sleep) the scan needs.
+    struct Item<'a> {
         start: i64,
         end: i64,
-        doc: Option<&'a str>,
+        subject: Option<Subject<'a>>,
         blocks_interruption: bool, // locked or asleep
     }
-    let items: Vec<Doc> = slices
+    let items: Vec<Item> = slices
         .iter()
-        .map(|s| match &s.state {
-            State::Active { doc: Some(d), .. } => Doc {
+        .map(|s| {
+            let subject = match &s.state {
+                State::Active { doc: Some(d), .. } => Some(Subject::Doc(d.as_str())),
+                State::Active {
+                    app,
+                    doc: None,
+                    title: Some(t),
+                    ..
+                } if !t.is_empty() => Some(Subject::Window(app, t.as_str())),
+                _ => None,
+            };
+            Item {
                 start: s.start,
                 end: s.end,
-                doc: Some(d.as_str()),
-                blocks_interruption: false,
-            },
-            State::Locked | State::Asleep => Doc {
-                start: s.start,
-                end: s.end,
-                doc: None,
-                blocks_interruption: true,
-            },
-            _ => Doc {
-                start: s.start,
-                end: s.end,
-                doc: None,
-                blocks_interruption: false,
-            },
+                subject,
+                blocks_interruption: matches!(s.state, State::Locked | State::Asleep),
+            }
         })
         .collect();
 
     let mut blocks: Vec<FocusBlockKey> = Vec::new();
     let mut i = 0usize;
     while i < items.len() {
-        if items[i].doc.is_none() {
+        let Some(subj) = items[i].subject.clone() else {
             i += 1;
             continue;
-        }
-        let doc = items[i].doc.unwrap().to_string();
+        };
+        let in_subj = |k: usize| items[k].subject.as_ref() == Some(&subj);
         let s = items[i].start;
-        let mut j = i; // run end index (inclusive) in `items` sharing `doc`
+        let mut j = i; // one past the run in `subj` starting at i
         let mut focus_ms: i64 = 0;
-        // consume the initial run in D
-        while j < items.len() && items[j].doc == Some(doc.as_str()) {
+        while j < items.len() && in_subj(j) {
             focus_ms += items[j].end - items[j].start;
             j += 1;
         }
-        let mut e = if j > i {
-            items[j - 1].end
-        } else {
-            items[i].start
-        };
+        let mut e = items[j - 1].end;
         loop {
-            // interruption is items[j_start..] up to the next instant in D
+            // The interruption is items[j..] up to the next instant in S.
             let mut k = j;
             let mut blocked = false;
-            while k < items.len() && items[k].doc != Some(doc.as_str()) {
+            while k < items.len() && !in_subj(k) {
                 if items[k].blocks_interruption {
                     blocked = true;
                 }
                 k += 1;
             }
             if k >= items.len() {
-                break; // no next instant in D
+                break; // no next instant in S
             }
             let n = items[k].start;
             if n - e >= settings.focus_max_interruption_ms || blocked {
                 break;
             }
-            // continue: extend through the run in D starting at k
+            // Continue: extend through the run in S starting at k.
             let mut m = k;
-            while m < items.len() && items[m].doc == Some(doc.as_str()) {
+            while m < items.len() && in_subj(m) {
                 focus_ms += items[m].end - items[m].start;
                 m += 1;
             }
             e = items[m - 1].end;
             j = m;
         }
+        let (doc, app, title) = match subj {
+            Subject::Doc(d) => (Some(d.to_string()), None, None),
+            Subject::Window(a, t) => (None, Some(a.to_string()), Some(t.to_string())),
+        };
         blocks.push(FocusBlockKey {
             doc,
+            app,
+            title,
             start_ms: s,
             end_ms: e,
             focus_ms,

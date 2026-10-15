@@ -479,6 +479,86 @@ MUTATIONS = [
         [("    display_required && !screen_saver", "    display_required")],
         ["-p", "kudu-capture-windows", "--lib", "power::"],
     ),
+    # I2b: sleep as the first real day showed it, focus without a document, the WAL's size,
+    # the status's disk line and `--day last`.
+    (
+        "sleep: a gap across a sleep counts as the timer running late",
+        "crates/watcher/src/core.rs",
+        [("            let awake = !(self.asleep || self.slept_since_tick);", "            let awake = true;")],
+        ["-p", "kudu-watcher", "--lib", "core::tests::the_real_lid_close"],
+    ),
+    (
+        "sleep: a missed wake never ends (not even at the unlock)",
+        "crates/watcher/src/core.rs",
+        [("    fn end_sleep_at_unlock(&mut self, now: Now) {\n        if self.asleep {", "    fn end_sleep_at_unlock(&mut self, now: Now) {\n        if false {")],
+        ["-p", "kudu-watcher", "--lib", "core::tests::a_missed_wake"],
+    ),
+    (
+        "sleep: a wake also ends the lock",
+        "crates/watcher/src/core.rs",
+        [("        self.asleep = false;\n        self.status.wakes += 1;", "        self.asleep = false;\n        self.screen_locked = false;\n        self.status.wakes += 1;")],
+        ["-p", "kudu-watcher", "--lib", "core::tests::locked_then_asleep"],
+    ),
+    (
+        "sleep: the core ends the lock at the wake",
+        "crates/core/src/heartbeat.rs",
+        [("            SystemTransition::Wake if self.asleep => {\n                self.asleep = false;", "            SystemTransition::Wake if self.asleep => {\n                self.asleep = false;\n                self.locked = false;")],
+        ["-p", "kudu-core", "--test", "store", "a_real_lid_close"],
+    ),
+    (
+        "focus: no window fallback (documents only)",
+        "crates/core/src/metrics.rs",
+        [("        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title }),", "        (Some(app), Some(title)) if false => Some(Subject::Window { app, title }),")],
+        ["-p", "kudu-core", "--lib", "metrics::"],
+    ),
+    (
+        "focus: an empty title (a hidden page) is a window",
+        "crates/core/src/metrics.rs",
+        [("        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title }),", "        (Some(app), Some(title)) => Some(Subject::Window { app, title }),")],
+        ["-p", "kudu-core", "--lib", "metrics::"],
+    ),
+    (
+        "focus: the window fallback ignores the title (the app alone)",
+        "crates/core/src/metrics.rs",
+        [("        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title }),", "        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title: \"\" }),")],
+        ["-p", "kudu-core", "--lib", "metrics::"],
+    ),
+    (
+        "focus: the core's fallback differs from the key's (replay)",
+        "crates/core/src/metrics.rs",
+        [("        (Some(app), Some(title)) if !title.is_empty() => Some(Subject::Window { app, title }),", "        (Some(app), Some(title)) if !title.is_empty() && !title.contains(\" - \") => Some(Subject::Window { app, title }),")],
+        ["-p", "kudu-core", "--test", "replay"],
+    ),
+    (
+        "focus key: no window fallback",
+        "crates/fixtures/src/key.rs",
+        [("                } if !t.is_empty() => Some(Subject::Window(app, t.as_str())),", "                } if false => Some(Subject::Window(app, t.as_str())),")],
+        ["-p", "kudu-fixtures", "--lib", "hand_checked"],
+    ),
+    (
+        "store: the default checkpoint (a 4 MB WAL)",
+        "crates/core/src/store.rs",
+        [("             PRAGMA wal_autocheckpoint = {WAL_AUTOCHECKPOINT_PAGES};\n", "")],
+        ["-p", "kudu-core", "--test", "store", "the_wal_stays_small"],
+    ),
+    (
+        "store: no journal size limit (a grown WAL stays grown)",
+        "crates/core/src/store.rs",
+        [("\n             PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};\"", "\"")],
+        ["-p", "kudu-core", "--test", "store", "the_wal_stays_small"],
+    ),
+    (
+        "status: no disk line",
+        "crates/cli/src/main.rs",
+        [("    println!(\"exists: {exists}\");\n    println!(\"{}\", disk_line(&disk_use(&paths.db)));", "    println!(\"exists: {exists}\");")],
+        ["-p", "kudu-cli", "--test", "cli", "status_reports_the_stores_disk_use"],
+    ),
+    (
+        "day last: a day ends at midnight (the report after midnight names the wrong day)",
+        "crates/cli/src/main.rs",
+        [("    let latest = local(tz, now - DAY_ENDS_AT_HOUR * HOUR_MS).date;", "    let latest = local(tz, now).date;")],
+        ["-p", "kudu-cli", "--bin", brand("BIN"), "tests::last_day"],
+    ),
 ]
 
 

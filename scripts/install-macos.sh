@@ -25,5 +25,5 @@ Privacy → Accessibility → click the lock → tick "$BRAND_DISPLAY_NAME", or 
 ~/Applications/$BRAND_APP_BUNDLE). Then \`$BRAND_BIN status\` shows it granted within 30
 seconds. To use \`$BRAND_BIN\` from a terminal:
 
-    alias $BRAND_BIN="\$HOME/Applications/$BRAND_APP_BUNDLE/Contents/MacOS/$BRAND_BIN"
+    alias $BRAND_BIN='"\$HOME/Applications/$BRAND_APP_BUNDLE/Contents/MacOS/$BRAND_BIN"'
 MSG

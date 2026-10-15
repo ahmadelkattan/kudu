@@ -158,10 +158,22 @@ pub struct WatcherStatus {
     pub asleep: bool,
     pub idle: bool,
     pub ticks: u64,
-    /// The longest time between two ticks, monotonic.
+    /// The longest time between two ticks, monotonic. A sleep is the usual longest gap.
     pub max_tick_gap_ms: Ms,
     /// Ticks more than 2 s after the previous one.
     pub late_ticks: u64,
+    /// The longest time between two ticks with no sleep or wake between them: how late the
+    /// timer ran while the machine was awake. Above the core's 5 s pulse, events split.
+    pub max_awake_gap_ms: Ms,
+    /// Of the late ticks, those with no sleep or wake between them.
+    pub late_awake_ticks: u64,
+    /// Sleep and wake notifications that changed the state.
+    pub sleeps: u64,
+    pub wakes: u64,
+    /// A wake notification with no sleep before it: a sleep the watcher never heard of.
+    pub wakes_without_sleep: u64,
+    /// Sleeps ended by an unlock because the wake notification never came.
+    pub wakes_at_unlock: u64,
     pub activations: u64,
     pub window_reads: u64,
     pub window_read_failures: u64,
@@ -184,6 +196,9 @@ pub struct WatcherCore {
     screen_locked: bool,
     session_inactive: bool,
     asleep: bool,
+    /// A sleep or wake notification came since the last tick, so the gap to the next tick is
+    /// not the timer's lateness.
+    slept_since_tick: bool,
     afk: AfkTracker,
     clock: ClockWatch,
     last_tick_mono: Option<Ms>,
@@ -209,6 +224,7 @@ impl WatcherCore {
             screen_locked: false,
             session_inactive: false,
             asleep: false,
+            slept_since_tick: false,
             last_tick_mono: None,
             status: WatcherStatus::default(),
         }
@@ -279,11 +295,19 @@ impl WatcherCore {
         self.status.ticks += 1;
         if let Some(prev) = self.last_tick_mono.replace(now.mono_ms) {
             let gap = now.mono_ms - prev;
+            let awake = !(self.asleep || self.slept_since_tick);
             self.status.max_tick_gap_ms = self.status.max_tick_gap_ms.max(gap);
+            if awake {
+                self.status.max_awake_gap_ms = self.status.max_awake_gap_ms.max(gap);
+            }
             if gap > 2_000 {
                 self.status.late_ticks += 1;
+                if awake {
+                    self.status.late_awake_ticks += 1;
+                }
             }
         }
+        self.slept_since_tick = false;
         if let Some(delta_ms) = self.clock.check(now.wall_ms, now.mono_ms) {
             self.status.clock_jumps += 1;
             self.send_system(now.wall_ms, SystemTransition::ClockJump { delta_ms });
@@ -333,7 +357,8 @@ impl WatcherCore {
     }
 
     pub fn unlock(&mut self, os: &mut dyn Os, now: Now) {
-        let was = self.locked();
+        let was = !self.recording();
+        self.end_sleep_at_unlock(now);
         self.set_locked(Some(false), None, now);
         if was && self.recording() {
             self.resume(os, now, true);
@@ -349,20 +374,44 @@ impl WatcherCore {
         }
     }
 
+    /// The system is going to sleep. On a Mac whose lid closes this comes first, about a
+    /// second before the screen locks, and the timer keeps ticking until the machine really
+    /// sleeps (half a minute on the 14 Oct day, docs/MACOS_SIGNALS.md).
     pub fn sleep(&mut self, now: Now) {
+        self.slept_since_tick = true;
         if !self.asleep {
             self.asleep = true;
+            self.status.sleeps += 1;
             self.send_system(now.wall_ms, SystemTransition::Sleep);
         }
     }
 
+    /// The system woke. Recording resumes only if the screen isn't locked: after a lid close
+    /// the unlock comes later, and resumes it.
     pub fn wake(&mut self, os: &mut dyn Os, now: Now) {
+        self.slept_since_tick = true;
+        if !self.asleep {
+            self.status.wakes_without_sleep += 1;
+            return;
+        }
+        self.asleep = false;
+        self.status.wakes += 1;
+        self.send_system(now.wall_ms, SystemTransition::Wake);
+        if self.recording() {
+            self.resume(os, now, false);
+        }
+    }
+
+    /// Nobody unlocks a sleeping machine: an unlock notification while asleep means the wake
+    /// notification was missed, and the sleep ends here, so a missed wake can't stop recording
+    /// past the next unlock. Only the notification counts: the session poll may still read
+    /// "unlocked" in the second before a lid-close lock lands, while the machine goes to sleep.
+    fn end_sleep_at_unlock(&mut self, now: Now) {
         if self.asleep {
             self.asleep = false;
+            self.slept_since_tick = true;
+            self.status.wakes_at_unlock += 1;
             self.send_system(now.wall_ms, SystemTransition::Wake);
-            if self.recording() {
-                self.resume(os, now, false);
-            }
         }
     }
 
@@ -835,6 +884,185 @@ pub(crate) mod tests {
             .filter(|s| s.starts_with("system"))
             .collect();
         assert_eq!(k, ["system Lock @10000", "system Unlock @12000"]);
+    }
+
+    /// One tick a second over `[from, to]` (whole seconds), as the timer does while it runs.
+    fn ticks(c: &mut WatcherCore, os: &mut FakeOs, from: Ms, to: Ms) {
+        let mut t = from;
+        while t <= to {
+            c.tick(os, at(t));
+            t += 1000;
+        }
+    }
+
+    /// The real order and timing of the 14 Oct lid close (docs/MACOS_SIGNALS.md), relative to
+    /// its last active second: the sleep notification 2.9 s in, the lock 1.5 s after it, the
+    /// timer ticking on for half a minute until the machine really slept, a 2 h 14 m gap, ticks
+    /// again 4 s before the wake notification, and the unlock 14.3 s after that.
+    #[test]
+    fn the_real_lid_close_sleep_then_lock_then_wake_then_unlock() {
+        const GAP: Ms = 8_045_737; // the watcher's longest gap that night
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.anthropic.claudefordesktop", 10)),
+            locked: Some(false),
+            ..Default::default()
+        };
+        os.windows.insert(10, window("Claude", None, false));
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        ticks(&mut c, &mut os, 1_000, 2_000);
+        sink.take();
+
+        c.sleep(at(2_880));
+        os.locked = Some(true);
+        c.lock(&mut os, at(4_408));
+        ticks(&mut c, &mut os, 3_000, 34_000); // until the machine really sleeps
+        let resumed = 34_000 + GAP;
+        ticks(&mut c, &mut os, resumed, resumed + 3_000); // before the wake notification
+        let woke = resumed + 3_716;
+        c.wake(&mut os, at(woke));
+        ticks(&mut c, &mut os, resumed + 4_000, resumed + 17_000); // the lock screen
+        let unlocked = woke + 14_345;
+        os.locked = Some(false);
+        c.unlock(&mut os, at(unlocked));
+
+        let k = kinds(&sink.take());
+        assert_eq!(
+            k[..4],
+            [
+                "system Sleep @2880".to_string(),
+                "system Lock @4408".to_string(),
+                format!("system Wake @{woke}"),
+                format!("system Unlock @{unlocked}"),
+            ],
+            "nothing between the sleep and the unlock: {k:?}"
+        );
+        assert!(
+            k[4..].contains(&"app com.anthropic.claudefordesktop".to_string()),
+            "recording resumes at the unlock: {k:?}"
+        );
+        assert!(k[4..].contains(&format!("afk Active @{unlocked}")), "{k:?}");
+        assert_eq!(os.reads.len(), 2, "no window read while asleep or locked");
+        let st = c.status();
+        assert_eq!(st.max_tick_gap_ms, GAP);
+        assert_eq!(
+            st.max_awake_gap_ms, 1_000,
+            "the gap is the sleep's, not the timer's"
+        );
+        assert_eq!((st.late_ticks, st.late_awake_ticks), (1, 0));
+        assert_eq!((st.sleeps, st.wakes, st.wakes_without_sleep), (1, 1, 0));
+        assert!(!st.asleep && !st.locked);
+    }
+
+    /// The order the brief expected (the screen locks first, the display sleeps, then the
+    /// system): Apple menu → Sleep on a locked Mac, or idle sleep after the screen locked.
+    /// The wake must not resume recording on a locked screen.
+    #[test]
+    fn locked_then_asleep_then_awake_then_unlocked() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            locked: Some(false),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        os.locked = Some(true);
+        c.lock(&mut os, at(1_000));
+        ticks(&mut c, &mut os, 1_000, 600_000); // the display sleeps: no signal of its own
+        c.sleep(at(600_500));
+        ticks(&mut c, &mut os, 601_000, 610_000);
+        ticks(&mut c, &mut os, 4_000_000, 4_000_060); // woken, the session polled twice
+        c.wake(&mut os, at(4_000_100));
+        ticks(&mut c, &mut os, 4_001_000, 4_030_000);
+        assert_eq!(
+            kinds(&sink.take()),
+            [
+                "system Lock @1000",
+                "system Sleep @600500",
+                "system Wake @4000100"
+            ],
+            "still locked after the wake: nothing recorded"
+        );
+        os.locked = Some(false);
+        c.unlock(&mut os, at(4_031_000));
+        let k = kinds(&sink.take());
+        assert_eq!(k[0], "system Unlock @4031000");
+        assert!(k.contains(&"app com.apple.TextEdit".to_string()), "{k:?}");
+        let st = c.status();
+        assert_eq!(st.max_awake_gap_ms, 1_000);
+        assert_eq!((st.sleeps, st.wakes), (1, 1));
+    }
+
+    /// A dark wake (Power Nap, maintenance) runs the timer but posts no wake notification and
+    /// has nobody at the screen: nothing is recorded, and the sleep goes on.
+    #[test]
+    fn a_dark_wake_records_nothing() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            locked: Some(false),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        os.reads.clear();
+        c.sleep(at(1_000));
+        os.locked = Some(true);
+        c.lock(&mut os, at(2_000));
+        os.idle_secs = 3_600.0;
+        ticks(&mut c, &mut os, 3_600_000, 3_660_000);
+        assert_eq!(
+            kinds(&sink.take()),
+            ["system Sleep @1000", "system Lock @2000"]
+        );
+        assert!(c.status().asleep);
+        assert!(os.reads.is_empty());
+    }
+
+    /// A wake notification that never comes can't stop recording past the next unlock (nobody
+    /// unlocks a sleeping Mac). A wake with no sleep before it is counted, for `kudu status`.
+    #[test]
+    fn a_missed_wake_ends_at_the_unlock() {
+        let sink = CollectSink::new();
+        let mut os = FakeOs {
+            trusted: true,
+            front: Some(app("com.apple.TextEdit", 10)),
+            locked: Some(false),
+            ..Default::default()
+        };
+        let mut c = core(&sink, 0);
+        c.start(&mut os, at(0));
+        sink.take();
+        c.sleep(at(1_000));
+        os.locked = Some(true);
+        c.lock(&mut os, at(2_000));
+        // The session poll during the sleep reads "unlocked" (the race before a lock lands):
+        // that alone doesn't end the sleep, though it ends the lock.
+        os.locked = Some(false);
+        ticks(&mut c, &mut os, 3_000, 33_000);
+        assert!(c.status().asleep, "a poll doesn't end a sleep");
+        assert!(sink
+            .take()
+            .iter()
+            .all(|s| !matches!(s, Signal::Heartbeat(_))));
+        ticks(&mut c, &mut os, 9_000_000, 9_000_030);
+        c.unlock(&mut os, at(9_000_500));
+        let k = kinds(&sink.take());
+        assert_eq!(k[0], "system Wake @9000500", "{k:?}");
+        assert!(k.contains(&"app com.apple.TextEdit".to_string()), "{k:?}");
+        let st = c.status();
+        assert_eq!((st.wakes, st.wakes_at_unlock), (0, 1));
+        // The late notification changes nothing, and is counted.
+        c.wake(&mut os, at(9_001_000));
+        assert!(kinds(&sink.take()).iter().all(|s| !s.starts_with("system")));
+        assert_eq!(c.status().wakes_without_sleep, 1);
     }
 
     #[test]
