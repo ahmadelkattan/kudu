@@ -1,6 +1,9 @@
 # Kudu (codename solo): build plan, v1 to closed alpha
 
 ## Status
+- **Next: I4, the browser extension** (`claude/KUDU_BUILD_I4_BROWSER_EXTENSION_PROMPT.md`): Chrome,
+  Edge, Brave and Arc. Safari moves to I4b on the new Mac (it needs Xcode and an Apple Developer ID, and
+  Xcode won't install on the old Mac). Ahmad uses Chrome for work until then.
 - **I2b is done (16 Oct): `win/i3b` is merged into `main` on the Mac**, not pushed yet. Commits: the CI
   patch `bbd671f`, the merge `eb5be6d`, the fixes `14f59e5`.
   - **Checks:** 183 tests pass and 75/75 mutations are caught. Budget: 0.040% of one core, 9.1 MB, 0.90
@@ -234,7 +237,9 @@ shared code.
 | — | **Ahmad's first real day** (after R1) | `kudu install`, grant Accessibility to **Kudu Dev**, work normally, lock and sleep once, paste the day's budget and metrics into `docs/dogfood.md`; then the e2e tests that need the grant | the next Mac session starts by replaying this day to check the pulse and jitter assumptions |
 | ✅ I3 | **Windows capture** (done 15 Oct on `win/i3`; UI tests 1–5 left for I3b; `claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
 | ✅ I3b | **Windows UI tests and a real budget hour** (done 16 Oct on `win/i3b`, `docs/sessions/session_I3b_windows_ui.md`) (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
-| I4 | **Browser extension** (Mac + Windows) | a Chrome/Edge/Brave/Arc extension (Manifest V3) → native messaging host (`com.yourkudu.kudu`) → the daemon: URL, title, domain and private flag from the browser itself; private windows dropped inside the extension; browser pages stop being "hidden" once the extension reports them; Safari noted for Phase C; AI tools' page titles and domains (never chat contents) and a local, updatable **tool registry** (`KUDU_TOOL_LAYER.md`) | tab activity lands on both OSes; a private window never does; the extension stays silent when the agent is off |
+| I4 | **Browser extension** (`claude/KUDU_BUILD_I4_BROWSER_EXTENSION_PROMPT.md`; Mac; Chrome, Edge, Brave, Arc) | Part 0: title churn (spinners, unread counters) normalised in the core. A Manifest V3 extension → native-messaging host → the daemon: active tab's URL, title, domain and private flag, event-driven; private windows and excluded domains dropped inside the extension and again in the core; the join replaces "page hidden"; host manifests written by `kudu install` (Mac live, Windows unit-tested); the **tool registry** and `kudu tools` | tab events land in under 2 s; private and excluded pages never land, raw bytes included; the extension is quiet when the daemon is off; budget holds |
+| I4w | **The extension on Windows** (the Windows laptop; short) | the native host registered for Edge and Chrome; I4's live tests in PowerShell | the same done-when on Windows |
+| I4b | **Safari** (the new Mac, after 30 Oct and the Apple Developer enrolment) | a Safari Web Extension in an app wrapper built with Xcode, sharing I4's code | the same done-when in Safari; Ahmad switches back to Safari |
 
 ## Phase B — Understanding and the product
 
