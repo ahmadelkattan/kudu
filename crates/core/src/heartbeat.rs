@@ -85,6 +85,10 @@ struct Open {
     pending_title: Option<String>,
     /// When the title last changed in this bucket (the event's start until it does).
     title_changed_at: Ms,
+    /// The event began with a title-only change. Only then is a quick next title churn: an
+    /// event that began with a new page, document or app takes its first title at once (a page
+    /// loads, then its title arrives).
+    opened_by_title: bool,
 }
 
 impl Open {
@@ -241,6 +245,7 @@ impl Engine {
             dirty: true,
             pending_title: None,
             title_changed_at: start,
+            opened_by_title: false,
         }
     }
 
@@ -276,6 +281,7 @@ impl Engine {
             rest.event.end = head.event.end;
             rest.pending_title = head.pending_title.take();
             rest.title_changed_at = head.title_changed_at.max(cut);
+            rest.opened_by_title = head.opened_by_title;
             head.event.end = cut;
             head.dirty = true;
             self.closed.push(head);
@@ -335,6 +341,11 @@ impl Engine {
                             }
                             // A change after a title that held: a real change, at once.
                             None if since >= TITLE_SETTLE_MS => Decision::Change(ts),
+                            // The first title of a page, document or app that just began: at
+                            // once too.
+                            None if !l.opened_by_title && l.title_changed_at == l.event.start => {
+                                Decision::Change(ts)
+                            }
                             // Another change while the title is still changing.
                             _ => Decision::Fold(ts),
                         }
@@ -380,12 +391,15 @@ impl Engine {
             }
             Decision::Settle { ts, at } => {
                 let mut l = self.open.remove(bucket).expect("decided on an open event");
-                if at <= l.event.start {
+                if at <= l.event.start && l.row_id.is_none() {
                     // The event holds nothing before the new title (an hour's cut fell on the
-                    // change): it takes the new title rather than leave an empty event.
+                    // change) and isn't written yet: it takes the new title rather than leave
+                    // an empty event. (A written row keeps its data: the store only moves an
+                    // event's ends, so a written one is split below, at its start.)
                     l.event.data = data;
                     l.event.end = l.event.end.max(ts);
                     l.pending_title = None;
+                    l.opened_by_title = true;
                     l.dirty = true;
                     self.open.insert(bucket.clone(), l);
                     return Outcome::Changed;
@@ -397,6 +411,7 @@ impl Engine {
                 self.close(l);
                 let mut o = self.new_open(bucket.clone(), at, data);
                 o.event.end = ts;
+                o.opened_by_title = true;
                 self.open.insert(bucket.clone(), o);
                 self.cut_if_long(bucket);
                 Outcome::Changed
@@ -407,8 +422,10 @@ impl Engine {
                     l.event.end = ts;
                     l.dirty = true;
                 }
+                let by_title = only_title_differs(&l.event.data, &data);
                 self.close(l);
-                let o = self.new_open(bucket.clone(), ts, data);
+                let mut o = self.new_open(bucket.clone(), ts, data);
+                o.opened_by_title = by_title;
                 self.open.insert(bucket.clone(), o);
                 Outcome::Changed
             }
@@ -1018,16 +1035,49 @@ mod tests {
     }
 
     #[test]
+    fn a_page_takes_its_first_title_at_once() {
+        // A tab navigates (a new URL, its title not loaded yet), and its title arrives 100 ms
+        // later: the title is the page's, not churn, so it shows at once.
+        let mut e = Engine::new(EngineConfig::default());
+        let t = bucket(BucketKind::Browser);
+        let tab = |url: &str, title: &str| EventData::Browser {
+            url: url.into(),
+            domain: Some("x.example".into()),
+            title: title.into(),
+        };
+        for s in 0..=10 {
+            e.heartbeat(&t, s * 1_000, tab("https://x.example/1", "One"));
+        }
+        e.heartbeat(&t, 10_000, tab("https://x.example/2", ""));
+        e.heartbeat(&t, 10_100, tab("https://x.example/2", "Two"));
+        e.heartbeat(&t, 11_000, tab("https://x.example/2", "Two"));
+        let got: Vec<_> = events(&e, BucketKind::Browser)
+            .into_iter()
+            .map(|(s, end, d)| (s, end, title_of(&d).unwrap_or_default().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, 10_000, "One".into()),
+                (10_000, 10_100, String::new()),
+                (10_100, 11_000, "Two".into())
+            ]
+        );
+    }
+
+    #[test]
     fn another_document_or_page_always_splits_at_once() {
         let mut e = Engine::new(EngineConfig::default());
         let b = bucket(BucketKind::Window);
         e.heartbeat(&b, 0, win("◇ a", Some("/x/a.txt")));
-        e.heartbeat(&b, 1_000, win("◆ a", Some("/x/a.txt"))); // folded (the title changed at 0)
-        e.heartbeat(&b, 2_000, win("◆ a", Some("/x/b.txt"))); // another document
-        e.heartbeat(&b, 3_000, win("◆ a", Some("/x/b.txt")));
+        e.heartbeat(&b, 1_000, win("◇ a", Some("/x/a.txt")));
+        e.heartbeat(&b, 2_000, win("◆ a", Some("/x/a.txt"))); // the document's first title: at once
+        e.heartbeat(&b, 3_000, win("◇ a", Some("/x/a.txt"))); // then churn: folded
+        e.heartbeat(&b, 3_500, win("◇ a", Some("/x/b.txt"))); // another document: at once
+        e.heartbeat(&b, 4_000, win("◇ a", Some("/x/b.txt")));
         let ev = events(&e, BucketKind::Window);
-        assert_eq!(ev.len(), 2);
-        assert_eq!((ev[1].0, ev[1].1), (2_000, 3_000));
+        let spans: Vec<_> = ev.iter().map(|(s, e, _)| (*s, *e)).collect();
+        assert_eq!(spans, vec![(0, 2_000), (2_000, 3_500), (3_500, 4_000)]);
         // Tabs: the same URL folds its title; another URL splits.
         let mut e = Engine::new(EngineConfig::default());
         let t = bucket(BucketKind::Browser);
@@ -1036,10 +1086,22 @@ mod tests {
             domain: Some("x.example".into()),
             title: title.into(),
         };
-        e.heartbeat(&t, 0, tab("https://x.example/1", "(1) chat"));
-        e.heartbeat(&t, 1_000, tab("https://x.example/1", "(2) chat"));
-        e.heartbeat(&t, 2_000, tab("https://x.example/2", "(2) chat"));
-        assert_eq!(events(&e, BucketKind::Browser).len(), 2);
+        e.heartbeat(&t, 0, tab("https://x.example/1", "a"));
+        e.heartbeat(&t, 1_000, tab("https://x.example/1", "b")); // the page's first title
+        e.heartbeat(&t, 2_000, tab("https://x.example/1", "c")); // churn: folded
+        e.heartbeat(&t, 3_000, tab("https://x.example/2", "c")); // another page: at once
+        let got: Vec<_> = events(&e, BucketKind::Browser)
+            .into_iter()
+            .map(|(s, end, d)| (s, end, title_of(&d).unwrap_or_default().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, 1_000, "a".into()),
+                (1_000, 3_000, "b".into()),
+                (3_000, 3_000, "c".into())
+            ]
+        );
     }
 
     #[test]

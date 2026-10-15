@@ -82,13 +82,13 @@ MUTATIONS = [
     (
         "privacy: private windows recorded",
         "crates/core/src/privacy/mod.rs",
-        [("if w.private ||", "if false ||"), ("if b.private {", "if false {")],
+        [("if w.private ||", "if false ||"), ("if b.private ||", "if false ||")],
         ["-p", "kudu-core", "--test", "privacy"],
     ),
     (
         "privacy: excluded domains recorded",
         "crates/core/src/privacy/mod.rs",
-        [("        if self.url_excluded(&url) {", "        if false {")],
+        [("if self.url_excluded(&url)", "if false"), ("if self.url_excluded(&url)", "if false")],
         ["-p", "kudu-core", "--test", "privacy"],
     ),
     (
@@ -637,6 +637,88 @@ MUTATIONS = [
         [("    approve_key_for_daemon(cli, &exe)?;\n", "    let _ = approve_key_for_daemon;\n")],
         ["-p", "kudu-cli", "--test", "install", "--", "--ignored"],
         "macos",
+    ),
+    # I4, Part A: the extension (its JavaScript is tested in Chrome for Testing: macOS here).
+    (
+        "extension: incognito tabs are described like any other",
+        "extension/privacy.js",
+        [("  if (tab.incognito) {\n    return { private: true };\n  }\n", "")],
+        ["-p", "kudu-e2e", "--test", "browser", "--", "--ignored", "e2e_browser_2"],
+        "macos",
+    ),
+    (
+        "extension: the exclusion rules are never applied (not fetched)",
+        "extension/background.js",
+        [("...report(tab, s.rules) }", "...report(tab, []) }")],
+        ["-p", "kudu-e2e", "--test", "browser", "--", "--ignored", "e2e_browser_3"],
+        "macos",
+    ),
+    (
+        "extension: no back-off while the daemon is off (a retry on every event)",
+        "extension/background.js",
+        [("  if (Date.now() < s.retryAt) {", "  if (false) {")],
+        ["-p", "kudu-e2e", "--test", "browser", "--", "--ignored", "e2e_browser_5"],
+        "macos",
+    ),
+    (
+        "join: a browser's empty window title wins over its tab's title",
+        "crates/core/src/segments.rs",
+        [("                .filter(|t| !t.is_empty())\n", "")],
+        ["-p", "kudu-core", "--lib", "segments::"],
+    ),
+    (
+        "daemon: a tab is still extended after its browser left the front",
+        "crates/daemon/src/service.rs",
+        [("                st.live = false;", "                let _ = &st;")],
+        ["-p", "kudu-daemon", "--test", "browser"],
+    ),
+    (
+        "daemon: a private or excluded tab that came with its page isn't counted",
+        "crates/daemon/src/service.rs",
+        [("                    st.status.refused += 1;", "                    let _ = &st;")],
+        ["-p", "kudu-daemon", "--test", "browser"],
+    ),
+    (
+        "core: another extension's page (a password manager's vault) is kept",
+        "crates/core/src/privacy/mod.rs",
+        [("    EXTENSION_SCHEMES.iter().any(|s| url.starts_with(s))", "    !url.is_empty() && false")],
+        ["-p", "kudu-core", "--lib", "privacy::"],
+    ),
+    (
+        "core: a data: URL keeps its content",
+        "crates/core/src/privacy/url.rs",
+        [("    if CONTENT_SCHEMES.contains(&scheme.as_str()) {", "    if false {")],
+        ["-p", "kudu-core", "--lib", "privacy::"],
+    ),
+    (
+        "core: the extension's excluded flag is ignored",
+        "crates/core/src/privacy/mod.rs",
+        [("                if b.private || b.excluded {", "                if b.private {")],
+        ["-p", "kudu-core", "--lib", "privacy::"],
+    ),
+    (
+        "fold: a page's first title is taken for churn",
+        "crates/core/src/heartbeat.rs",
+        [("                            None if !l.opened_by_title && l.title_changed_at == l.event.start => {", "                            None if false => {")],
+        ["-p", "kudu-core", "--lib", "heartbeat::"],
+    ),
+    (
+        "registration: a browser that isn't installed gets the host",
+        "crates/daemon/src/browsers.rs",
+        [("    if app_dirs.iter().any(|dir| dir.join(b.mac_app).exists()) {", "    if !app_dirs.is_empty() {")],
+        ["-p", "kudu-daemon", "--lib", "browsers::"],
+    ),
+    (
+        "brand: the extension id doesn't match the manifest's key",
+        "crates/brand/src/lib.rs",
+        [("    extension_id: Some(\"ipgm", "    extension_id: Some(\"apgm")],
+        ["-p", "kudu-daemon", "--lib", "native_host::"],
+    ),
+    (
+        "tools: the browser counts before the page's tool",
+        "crates/core/src/tools.rs",
+        [("        seg.domain\n            .as_deref()\n            .and_then(|d| self.for_domain(d))\n            .or_else(|| seg.app.as_deref().and_then(|a| self.for_app(a)))", "        seg.app\n            .as_deref()\n            .and_then(|a| self.for_app(a))\n            .or_else(|| seg.domain.as_deref().and_then(|d| self.for_domain(d)))")],
+        ["-p", "kudu-core", "--lib", "tools::"],
     ),
 ]
 

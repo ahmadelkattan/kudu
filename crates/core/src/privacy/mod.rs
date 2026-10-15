@@ -22,6 +22,21 @@ pub fn normalize_app_id(raw: &str) -> String {
 /// How a browser's window time reads while its page is hidden: "Safari — page hidden".
 pub const PAGE_HIDDEN: &str = "page hidden";
 
+/// Schemes of other extensions' pages (password managers, wallets): never described, in a
+/// window or a tab (I4).
+const EXTENSION_SCHEMES: &[&str] = &[
+    "chrome-extension:",
+    "moz-extension:",
+    "extension:",
+    "ms-browser-extension:",
+    "safari-web-extension:",
+];
+
+/// Whether a normalised URL is another extension's page.
+pub fn is_extension_page(url: &str) -> bool {
+    EXTENSION_SCHEMES.iter().any(|s| url.starts_with(s))
+}
+
 /// Whether `app_id` is a browser on the default list, whose windows fail closed.
 pub fn is_browser(app_id: &str) -> bool {
     let id = normalize_app_id(app_id);
@@ -74,6 +89,9 @@ impl DomainRule {
 pub struct Policy {
     excluded_apps: HashSet<String>,
     domain_rules: Vec<DomainRule>,
+    /// The domain rules as text, for the browser extension (I4), which applies them itself
+    /// before anything leaves the browser.
+    domain_rule_text: Vec<String>,
 }
 
 impl Default for Policy {
@@ -92,16 +110,42 @@ impl Policy {
             .map(normalize_app_id)
             .filter(|a| !a.is_empty())
             .collect();
-        let domain_rules = defaults::EXCLUDED_DOMAINS
+        let mut domain_rule_text: Vec<String> = Vec::new();
+        let mut domain_rules = Vec::new();
+        for rule in defaults::EXCLUDED_DOMAINS
             .iter()
             .copied()
             .chain(user_domains.iter().map(AsRef::as_ref))
-            .filter_map(DomainRule::parse)
-            .collect();
+        {
+            if let Some(parsed) = DomainRule::parse(rule) {
+                domain_rules.push(parsed);
+                domain_rule_text.push(rule.trim().to_ascii_lowercase());
+            }
+        }
         Policy {
             excluded_apps,
             domain_rules,
+            domain_rule_text,
         }
+    }
+
+    /// The domain rules in force (defaults, then the user's), as the extension reads them:
+    /// `d`, `*.d` or `d.*` (EVENTS.md, "Exclusions").
+    pub fn domain_rules(&self) -> &[String] {
+        &self.domain_rule_text
+    }
+
+    /// A short tag that changes whenever the domain rules do, so the extension knows to fetch
+    /// them again (FNV-1a of the rules, in hex).
+    pub fn domain_rules_version(&self) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for rule in &self.domain_rule_text {
+            for b in rule.bytes().chain([0]) {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        format!("{h:016x}")
     }
 
     pub fn app_excluded(&self, app_id: &str) -> bool {
@@ -138,7 +182,9 @@ impl Policy {
                     return EventData::Excluded;
                 }
                 let url = w.url.as_deref().and_then(normalize_url);
-                if self.url_excluded(&url) {
+                if self.url_excluded(&url)
+                    || url.as_ref().is_some_and(|u| is_extension_page(&u.url))
+                {
                     return EventData::Excluded;
                 }
                 if is_browser(&app_id) {
@@ -178,11 +224,13 @@ impl Policy {
                 idle: *status == AfkObs::Idle,
             },
             Observation::Browser(b) => {
-                if b.private {
+                if b.private || b.excluded {
                     return EventData::Excluded;
                 }
                 let url = normalize_url(&b.url);
-                if self.url_excluded(&url) {
+                if self.url_excluded(&url)
+                    || url.as_ref().is_some_and(|u| is_extension_page(&u.url))
+                {
                     return EventData::Excluded;
                 }
                 let (url, domain) = match url {
@@ -295,10 +343,50 @@ mod tests {
             url: "https://github.com/x".into(),
             title: "widgets".into(),
             private: false,
+            excluded: false,
         });
         assert!(matches!(p.sanitize(&tab), EventData::Browser { .. }));
         assert!(!is_browser("com.apple.TextEdit"));
         assert!(is_browser("org.safeexambrowser.SafeExamBrowser"));
+    }
+
+    #[test]
+    fn tabs_the_extension_excluded_and_other_extensions_pages_are_excluded() {
+        let p = Policy::default();
+        let tab = |url: &str, private, excluded| {
+            Observation::Browser(BrowserObs {
+                url: url.into(),
+                title: "PLANTED".into(),
+                private,
+                excluded,
+            })
+        };
+        // The extension says excluded and sends nothing else: excluded time.
+        assert_eq!(p.sanitize(&tab("", false, true)), EventData::Excluded);
+        // Even with a URL the core would keep, the extension's word stands.
+        assert_eq!(
+            p.sanitize(&tab("https://github.com/x", false, true)),
+            EventData::Excluded
+        );
+        // Another extension's page (a password manager's vault), in a tab or a window.
+        for url in [
+            "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/home.html#PLANTED",
+            "moz-extension://1234/popup.html",
+        ] {
+            assert_eq!(p.sanitize(&tab(url, false, false)), EventData::Excluded);
+            assert_eq!(
+                p.sanitize(&window("com.example.app", "PLANTED", Some(url), false)),
+                EventData::Excluded
+            );
+        }
+        // A page the URL carries keeps nothing but its scheme.
+        match p.sanitize(&tab("data:text/html,PLANTED", false, false)) {
+            EventData::Browser { url, domain, .. } => {
+                assert_eq!(url, "data:");
+                assert_eq!(domain, None);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -332,6 +420,19 @@ mod tests {
             assert!(!p.host_excluded(host), "{host} should not be excluded");
         }
         assert!(p.app_excluded("COM.EXAMPLE.DIARY"));
+        // The extension gets the same rules as text, the user's last, and a version that
+        // changes with them.
+        let text = p.domain_rules();
+        assert!(text.contains(&"chase.com".to_string()) && text.contains(&"*.bank".to_string()));
+        assert_eq!(text.last().map(String::as_str), Some("portal.*"));
+        assert_ne!(
+            p.domain_rules_version(),
+            Policy::default().domain_rules_version()
+        );
+        assert_eq!(
+            Policy::default().domain_rules_version(),
+            Policy::default().domain_rules_version()
+        );
     }
 
     #[test]
@@ -360,6 +461,7 @@ mod tests {
                 url: url.into(),
                 title: "PLANTED".into(),
                 private,
+                excluded: false,
             })
         };
         assert_eq!(

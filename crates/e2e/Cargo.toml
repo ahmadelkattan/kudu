@@ -18,6 +18,9 @@ kudu-daemon.workspace = true
 kudu-testkit.workspace = true
 serde_json.workspace = true
 libc = "0.2"
+# The browser tests (I4) drive Chrome for Testing through the DevTools protocol, over a local
+# WebSocket. No TLS.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "libc",

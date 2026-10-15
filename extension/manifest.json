@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Kudu Dev",
+  "version": "0.1.0",
+  "description": "Tells Kudu, on this computer only, which tab is in front: its address and title. Never the page's content.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzVY8UauA5JYm1Oise117WZyKzbX+69DJxhdGDrgNjyaSecQonLVmVyO5XQVsIIDxQnk6PMedIrOmmiDDqHAQL+IcMx78IeRKDQan17CVBnuwYHTP/CWpcTnuizPNv44XQtGFr9T5BI4AkJevR6O6krnkUig5Y8kw9Iruwsz2SYcRYqVRnHnWHu4kydeXwLPNDKD/tW8PQQ1DQoWm0+G+C/QCxwaNYssGhpVFTUW8ayhOqRE6pCSRQgc0JkjWlVMI1oslK6y4U7xALK4Nfbzz9H/5dYFwdXw0p3Miy7L2n5A3UpKd8bqxcQWz0M3W42LGlBirnB19UEu1ywwqYTdw3QIDAQAB",
+  "minimum_chrome_version": "102",
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "incognito": "spanning"
+}

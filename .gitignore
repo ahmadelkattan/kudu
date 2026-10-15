@@ -23,6 +23,9 @@
 *.pem
 *.p12
 *.pfx
+# The browser extension's private key (I4): its public half is extension/manifest.json's
+# "key", which fixes the extension's id. Loading the extension unpacked doesn't need it.
+/.private/
 
 # Model files (llama.cpp and friends, from I5)
 *.gguf

@@ -141,6 +141,10 @@ pub struct BrowserObs {
     pub title: String,
     /// The tab is in a private or incognito window. Never stored.
     pub private: bool,
+    /// The extension found the page excluded and sent no URL or title (I4). Stored as excluded
+    /// time; the core also applies its own rules to every URL it is given.
+    #[serde(default)]
+    pub excluded: bool,
 }
 
 /// One observation; its variant must match the bucket's kind.
@@ -303,6 +307,7 @@ mod tests {
                 url: "https://a.example/x".into(),
                 title: "t".into(),
                 private: false,
+                excluded: false,
             }),
         });
         let json = serde_json::to_string(&s).unwrap();

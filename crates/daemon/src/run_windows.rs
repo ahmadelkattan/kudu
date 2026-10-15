@@ -27,6 +27,8 @@ pub struct DaemonOptions {
     /// Don't reconcile the lock state with the session (end-to-end tests post lock messages).
     pub test_notifications: bool,
     pub flush_every_ms: Ms,
+    /// Tests only: treat this app as the one in front for the browser extension's tab.
+    pub test_frontmost: Option<String>,
 }
 
 /// The daemon's exit code when another daemon already owns the store: the supervisor stops
@@ -145,6 +147,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         watcher: None,
         policy: Some(policy.clone()),
     });
+    service.set_test_frontmost(opts.test_frontmost.clone());
     let host = service.host().to_string();
     let has_store = service.store_error().is_none();
     if let Some(e) = service.store_error() {
@@ -236,7 +239,7 @@ pub struct Headless {
 impl Headless {
     pub fn start(opts: DaemonOptions) -> Result<Headless, String> {
         let (paths, lock) = prepare(&opts)?;
-        let service = Service::open(ServiceConfig {
+        let mut service = Service::open(ServiceConfig {
             paths: paths.clone(),
             keys: opts.keys,
             host: opts.host.unwrap_or_else(|| "test-host".into()),
@@ -244,6 +247,7 @@ impl Headless {
             watcher: None,
             policy: None,
         });
+        service.set_test_frontmost(opts.test_frontmost.clone());
         let (tx, rx) = service::channel();
         let listener = server::bind(&paths).map_err(|e| e.to_string())?;
         let server = server::serve(listener, &paths, tx.clone());

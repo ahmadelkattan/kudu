@@ -44,6 +44,7 @@ fn start(dir: &Path, flush_every_ms: i64) -> (Headless, SharedKey) {
         host: Some(HOST.into()),
         test_notifications: false,
         flush_every_ms,
+        test_frontmost: None,
     })
     .unwrap();
     (d, keys)
@@ -123,6 +124,7 @@ fn the_socket_and_its_directory_are_private_and_a_second_daemon_is_refused() {
         host: None,
         test_notifications: false,
         flush_every_ms: 5_000,
+        test_frontmost: None,
     });
     // By the store lock itself (on Windows the pipe would refuse a second server too, which
     // must not hide a broken lock).
@@ -311,6 +313,7 @@ fn stopping_flushes_and_wipe_starts_an_empty_store_with_a_new_key() {
             host: Some(HOST.into()),
             test_notifications: false,
             flush_every_ms: 5_000,
+            test_frontmost: None,
         })
         .unwrap(),
         keys.clone(),

@@ -13,6 +13,9 @@ pub struct NormUrl {
     pub domain: Option<String>,
 }
 
+/// Schemes whose URL carries the content itself: nothing after the scheme is kept.
+const CONTENT_SCHEMES: &[&str] = &["data", "blob", "javascript", "filesystem"];
+
 fn strip_query_fragment(s: &str) -> &str {
     match s.find(['?', '#']) {
         Some(i) => &s[..i],
@@ -42,6 +45,14 @@ pub fn normalize_url(raw: &str) -> Option<NormUrl> {
             _ => ("https".to_string(), raw, true),
         },
     };
+    if CONTENT_SCHEMES.contains(&scheme.as_str()) {
+        // The URL is the content itself (a `data:` page, a script): only its scheme is kept.
+        return Some(NormUrl {
+            url: format!("{scheme}:"),
+            host: None,
+            domain: None,
+        });
+    }
     if !hierarchical || !(scheme == "http" || scheme == "https") {
         let sep = if hierarchical { "://" } else { ":" };
         let url = format!("{scheme}{sep}{}", strip_query_fragment(rest));
@@ -117,6 +128,20 @@ mod tests {
         let got = normalize_url(raw).unwrap();
         assert_eq!(got.url, url, "raw: {raw}");
         assert_eq!(got.domain.as_deref(), domain, "raw: {raw}");
+    }
+
+    #[test]
+    fn urls_that_are_their_content_keep_only_the_scheme() {
+        n("data:text/html,<p>PLANTED page</p>", "data:", None);
+        n("DATA:text/plain;base64,UExBTlRFRA==", "data:", None);
+        n("blob:https://app.example/9f1c-PLANTED", "blob:", None);
+        n("javascript:alert('PLANTED')", "javascript:", None);
+        // Other schemes keep their path, as before.
+        n(
+            "chrome://settings/passwords?x=1",
+            "chrome://settings/passwords",
+            None,
+        );
     }
 
     #[test]

@@ -325,6 +325,7 @@ fn browser_obs(bc: &BrowserContent) -> Observation {
         url: bc.raw_url.clone(),
         title: bc.raw_title.clone(),
         private: bc.private,
+        excluded: false,
     })
 }
 

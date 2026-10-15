@@ -330,6 +330,7 @@ fn child(dir: &Path, secs: u64, seed: u64, flush_every: u64) {
                     url: url.unwrap_or_default().into(),
                     title: title.into(),
                     private: false,
+                    excluded: false,
                 }),
             });
         }

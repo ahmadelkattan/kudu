@@ -3,8 +3,10 @@
 //! the local socket (a named pipe on Windows) feed it messages. While the daemon runs, only it
 //! opens the store, and the CLI talks to it through the socket or pipe.
 
+pub mod browsers;
 pub mod host;
 pub mod lock;
+pub mod native_host;
 // The dev install before the rename only ever existed on macOS.
 #[cfg(unix)]
 pub mod migrate;

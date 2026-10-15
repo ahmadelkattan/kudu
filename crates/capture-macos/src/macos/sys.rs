@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSString};
 
 extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *mut NSDictionary<NSString, AnyObject>;
@@ -86,6 +86,40 @@ pub fn screen_locked() -> Option<bool> {
     Some(locked)
 }
 
+/// The app id of the running app with this pid, as the watcher reports apps (its bundle id),
+/// if it is an app. The browser extension's native-messaging host asks it of the browser that
+/// started it (I4), so the two agree on the browser's id.
+pub fn app_id_of_pid(pid: i32) -> Option<String> {
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        return Some(app_info(&app).app_id);
+    }
+    // A process LaunchServices doesn't know as an app (a browser started without a window,
+    // say): the bundle its executable is in.
+    let path = pid_path(pid)?;
+    let bundle = bundle_of_executable(&path)?;
+    NSBundle::bundleWithPath(&NSString::from_str(&bundle))?
+        .bundleIdentifier()
+        .map(|s| s.to_string())
+}
+
+/// The executable of a process.
+fn pid_path(pid: i32) -> Option<String> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    String::from_utf8(buf).ok()
+}
+
+/// The app bundle an executable belongs to: `/A/B.app/Contents/MacOS/b` → `/A/B.app` (the
+/// outermost, so a helper inside a framework names the app).
+pub fn bundle_of_executable(path: &str) -> Option<String> {
+    let i = path.find(".app/Contents/")?;
+    Some(path[..i + 4].to_string())
+}
+
 pub fn app_info(app: &NSRunningApplication) -> AppInfo {
     let name = app.localizedName().map(|s| s.to_string());
     let app_id = app
@@ -126,5 +160,29 @@ pub fn now() -> Now {
     Now {
         wall_ms,
         mono_ms: ts.tv_sec as Ms * 1000 + ts.tv_nsec as Ms / 1_000_000,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_executable_names_its_outermost_app() {
+        assert_eq!(
+            bundle_of_executable("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+                .as_deref(),
+            Some("/Applications/Google Chrome.app")
+        );
+        assert_eq!(
+            bundle_of_executable(
+                "/A/B.app/Contents/Frameworks/C.framework/Helpers/D.app/Contents/MacOS/D"
+            )
+            .as_deref(),
+            Some("/A/B.app")
+        );
+        assert_eq!(bundle_of_executable("/usr/bin/env"), None);
+        // This test's own parent is cargo or a shell: no app, and no crash.
+        let _ = app_id_of_pid(unsafe { libc::getppid() });
     }
 }

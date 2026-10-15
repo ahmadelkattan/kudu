@@ -136,7 +136,8 @@ enum State {
         app: &'static str,
         doc: Option<String>,
         domain: Option<String>,
-        /// METRICS.md §1.3's title: the window's if used, else the joined browser event's.
+        /// METRICS.md §1.3's title: the window's if used and not empty, else the joined
+        /// browser event's.
         title: Option<String>,
     },
 }
@@ -321,7 +322,9 @@ fn classify(
         _ => (None, None),
     };
     let title = match (win_val, joined_browser) {
-        (Some(WinCell::Normal { title, .. }), _) if window_used => Some(title.clone()),
+        (Some(WinCell::Normal { title, .. }), _) if window_used && !title.is_empty() => {
+            Some(title.clone())
+        }
         (_, Some(BrCell::Normal { title, .. })) => Some(title.clone()),
         _ => None,
     };

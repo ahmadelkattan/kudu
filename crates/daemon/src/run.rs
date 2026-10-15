@@ -22,6 +22,9 @@ pub struct DaemonOptions {
     /// Also observe the test-only lock notifications (end-to-end tests).
     pub test_notifications: bool,
     pub flush_every_ms: Ms,
+    /// Tests only: treat this app as the one in front for the browser extension's tab, whatever
+    /// the watcher says (a headless browser is never in front).
+    pub test_frontmost: Option<String>,
 }
 
 fn log(msg: impl AsRef<str>) {
@@ -153,6 +156,8 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         watcher: None,
         policy: Some(policy.clone()),
     });
+    let mut service = service;
+    service.set_test_frontmost(opts.test_frontmost.clone());
     let host = service.host().to_string();
     let has_store = service.store_error().is_none();
     if let Some(e) = service.store_error() {
@@ -278,6 +283,8 @@ impl Headless {
             watcher: None,
             policy: None,
         });
+        let mut service = service;
+        service.set_test_frontmost(opts.test_frontmost.clone());
         let (tx, rx) = service::channel();
         let listener = server::bind(&paths).map_err(|e| e.to_string())?;
         let server = server::serve(listener, &paths, tx.clone());

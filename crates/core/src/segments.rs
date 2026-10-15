@@ -290,7 +290,12 @@ pub fn build(buckets: &[Bucket], events: &[StoredEvent], from: Ms, to: Ms) -> Ve
             };
             seg.doc = w_doc.or(b_url).map(str::to_string);
             seg.domain = b_domain.or(w_domain).map(str::to_string);
-            seg.title = w_title.or(b_title).map(str::to_string);
+            // A browser's window keeps no title (it fails closed); its tab's title, from the
+            // extension, is what was in front.
+            seg.title = w_title
+                .filter(|t| !t.is_empty())
+                .or(b_title)
+                .map(str::to_string);
         }
         match out.last_mut() {
             Some(last) if last.end == seg.start && last.same_as(&seg) => last.end = seg.end,
@@ -423,6 +428,68 @@ mod tests {
                 ),
                 // The tab keeps reporting, the excluded tab too, but code is in front.
                 (100, 300, State::Active, Some("code".into()), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_browser_window_shows_its_tab_and_stays_hidden_without_one() {
+        // The browser's window fails closed (an empty title, nothing else); the extension's
+        // tab fills it in for the same span. METRICS.md §1.3.
+        let buckets = [
+            bucket(1, BucketKind::App, None),
+            bucket(2, BucketKind::Window, None),
+            bucket(3, BucketKind::Browser, Some("chrome")),
+        ];
+        let hidden = EventData::Window {
+            app_id: "chrome".into(),
+            title: String::new(),
+            doc: None,
+            url: None,
+            domain: None,
+            edited: false,
+            untitled: false,
+        };
+        let tab = EventData::Browser {
+            url: "https://gh.example/x".into(),
+            domain: Some("gh.example".into()),
+            title: "Issues".into(),
+        };
+        let events = [
+            ev(1, 1, 0, 300, app("chrome")),
+            ev(2, 2, 0, 300, hidden),
+            ev(3, 3, 0, 100, tab),
+            ev(4, 3, 200, 300, EventData::Excluded),
+        ];
+        let segs = build(&buckets, &events, 0, 300);
+        let summary: Vec<_> = segs
+            .iter()
+            .map(|s| {
+                (
+                    s.start,
+                    s.end,
+                    s.state,
+                    s.doc.clone(),
+                    s.domain.clone(),
+                    s.title.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    0,
+                    100,
+                    State::Active,
+                    Some("https://gh.example/x".into()),
+                    Some("gh.example".into()),
+                    Some("Issues".into())
+                ),
+                // No tab reported: the page stays hidden (no doc, domain or title).
+                (100, 200, State::Active, None, None, None),
+                // An excluded tab: excluded time, with no detail.
+                (200, 300, State::Excluded, None, None, None),
             ]
         );
     }

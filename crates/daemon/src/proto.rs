@@ -57,6 +57,51 @@ pub enum Request {
     /// Flush and stop the daemon (Windows: how `uninstall` stops it; there is no SIGTERM). The
     /// local server answers it itself; the recorder never sees it.
     Shutdown,
+    /// The browser extension's report of the tab in front, relayed by the native-messaging
+    /// host (I4). `browser` is the browser's app id, which the host reads from the OS (the
+    /// process that started it), never from the extension. Messages are ordered by `seq`
+    /// within the extension's `session` (a random id per browser session).
+    BrowserTab {
+        browser: String,
+        session: String,
+        seq: u64,
+        /// `None`: no tab the extension may see is in front.
+        tab: Option<TabReport>,
+    },
+    /// The exclusion rules the extension applies before it sends anything.
+    BrowserRules,
+}
+
+/// The tab in front, as the extension may describe it (docs/BROWSER_EXTENSION.md): a private
+/// tab and an excluded page carry no URL or title, only their flag.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default)]
+    pub excluded: bool,
+}
+
+/// One browser's extension, as `status` shows it. No URL or title.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserStatus {
+    /// The browser's app id.
+    pub browser: String,
+    /// Reports taken from its extension.
+    pub reports: u64,
+    pub last_report_ms: Option<Ms>,
+    /// Reports that arrived out of order and were dropped.
+    pub stale: u64,
+    /// Reports the core had to refuse because the extension should have dropped them (a
+    /// private tab or an excluded page that came with its URL or title). Always 0 with a
+    /// correct extension; the tab is stored as excluded either way.
+    pub refused: u64,
+    /// Whether its last tab is being extended now (the browser is in front).
+    pub in_front: bool,
 }
 
 impl Request {
@@ -162,4 +207,7 @@ pub struct StatusReport {
     pub dropped_locked: u64,
     pub last_retention_ms: Option<Ms>,
     pub watcher: Option<serde_json::Value>,
+    /// Browsers whose extension has reported since the daemon started (I4).
+    #[serde(default)]
+    pub browsers: Vec<BrowserStatus>,
 }

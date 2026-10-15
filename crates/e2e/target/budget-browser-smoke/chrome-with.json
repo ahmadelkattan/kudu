@@ -1,0 +1,22 @@
+{
+  "chrome_cpu_pct_of_one_core": 2.4126150110197355,
+  "chrome_cpu_s": 1.4699999999999998,
+  "chrome_cpu_s_by_role": {
+    "browser": 0.6799999999999997,
+    "extension": 0.03,
+    "gpu-process": 0.3800000000000001,
+    "renderer": 0.29000000000000004,
+    "utility": 0.08999999999999994
+  },
+  "daemon_browser_refused": 0,
+  "daemon_browser_reports": 9,
+  "extension": true,
+  "extension_process_cpu_pct_of_one_core": 0.0492370410412191,
+  "extension_process_cpu_s": 0.03,
+  "extension_process_rss_kb_avg": 58153,
+  "extension_process_rss_kb_max": 61504,
+  "minutes": 1,
+  "tab_switches": 6,
+  "title_changes": 2,
+  "wall_s": 60.929737786
+}

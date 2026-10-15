@@ -9,8 +9,9 @@ is tested (synthetic persona weeks with answer keys, planted privacy traps, and 
 resource-budget harness). Session I2 made it real on macOS: a daemon that records the
 frontmost app, the focused window and its document, idle, lock and sleep, installed as a
 login item, with a live probe. Session R1 gave everything its name, from one place. Session I3
-made it real on Windows, with the same design and the same daemon. The browser extension
-arrives in I4.
+made it real on Windows, with the same design and the same daemon. Session I4 added the
+browser extension for Chrome, Edge, Brave and Arc, so a browser's time shows its page instead
+of "page hidden", and the tool registry (`kudu tools`).
 
 | crate | what it is |
 |---|---|
@@ -19,8 +20,9 @@ arrives in I4.
 | `crates/watcher` (`kudu-watcher`) | the watcher's design, shared by both OSes and tested with a fake OS: the state machine, idle with back-dating, clock jumps, document signals |
 | `crates/capture-macos` (`kudu-capture-macos`) | the macOS watcher: NSWorkspace, Accessibility (shallow, observers first), idle, lock, sleep, clock jumps |
 | `crates/capture-windows` (`kudu-capture-windows`) | the Windows watcher: out-of-context window-event hooks, captions, Office's document through COM, idle, lock, sleep (Modern Standby included), clock jumps |
-| `crates/core` (`kudu-core`) | heartbeat merge, encrypted store, privacy, pause/delete/export/wipe, metrics |
-| `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket (a named pipe on Windows), the login item and its supervisor on Windows, the move from the old dev install |
+| `crates/core` (`kudu-core`) | heartbeat merge (with title churn folded), encrypted store, privacy, pause/delete/export/wipe, metrics, the tool registry (`tools.json`) |
+| `crates/daemon` (`kudu-daemon`) | `kudu daemon`: the recorder thread, the local socket (a named pipe on Windows), the login item and its supervisor on Windows, the move from the old dev install, the browser extension's native-messaging host and its registration with each browser |
+| `extension/` | the browser extension (Manifest V3, plain JavaScript): the tab in front, private and excluded pages dropped before anything leaves the browser ([docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md)) |
 | `crates/cli` (`kudu-cli`) | the one binary, `kudu`: `kudu daemon` and every command |
 | `crates/fixtures` (`kudu-fixtures`) | three synthetic persona weeks with independent answer keys and planted traps |
 | `crates/budget` (`kudu-budget`) | measures CPU, memory, wakeups and writes: of the core under load, or of a running daemon (`--pid`) |
@@ -91,6 +93,7 @@ kudu status          # the daemon, the store, Accessibility, what is recorded ri
 kudu probe           # events as they are recorded (after the privacy rules); --all for every heartbeat
 kudu metrics --day today
 kudu timeline --day last  # the last day with activity (a day ends at 05:00 the next morning)
+kudu tools                # today's time per known tool: AI chat, docs, mail, chat, design …
 kudu pause --minutes 30; kudu resume
 kudu uninstall       # stops the daemon and removes the login item; `kudu wipe --yes` deletes the data
 kudu brand           # every name this build leaves on the machine
@@ -138,6 +141,33 @@ scratch store, three times in a row, and removes it):
 ```sh
 cargo test -p kudu-cli --test install -- --ignored
 ```
+
+## The browser extension (Chrome, Edge, Brave, Arc)
+
+Without it, a browser's time is recorded as "Google Chrome — page hidden": Kudu never reads a
+browser's window title. The extension tells Kudu which tab is in front: its address and
+title, never the page's content. A private window sends only "private", and a page on an
+excluded domain (banks, health, your own) only "excluded". The core applies the same rules
+again to whatever arrives. Everything is in [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md).
+
+1. `scripts/install-macos.sh` (or the bundle's `kudu install`) registers the native-messaging
+   host with every installed Chromium browser and says which.
+2. In the browser: `chrome://extensions` → **Developer mode** → **Load unpacked** →
+   the repository's `extension` folder.
+3. Switch tabs and check: `kudu status` shows a `browser extension:` line, and
+   `kudu probe --all` shows `browser` lines.
+
+Its permissions are `tabs` and `nativeMessaging`, nothing else. It is event-driven (no
+polling): the daemon extends the last tab with its own tick while the browser is in front.
+
+```sh
+scripts/e2e-browser-macos.sh             # its tests: Chrome for Testing, headless, a temp profile
+scripts/e2e-browser-macos.sh --budget 30 # 30 minutes with the extension, then 30 without
+```
+
+`kudu tools` lists the day's time per known tool from a registry shipped in the binary
+(`crates/core/src/tools.json`: about 60 AI, docs, mail, chat, design and code tools by domain
+and app id). A page's domain counts before its browser, so ChatGPT in Chrome is ChatGPT.
 
 ## On Windows (Windows 10 or 11, x64)
 

@@ -13,6 +13,7 @@ pub mod recorder;
 pub mod segments;
 pub mod store;
 pub mod time;
+pub mod tools;
 
 pub use error::{Error, Result};
 pub use kudu_capture as capture;

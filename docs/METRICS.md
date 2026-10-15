@@ -64,8 +64,10 @@ For an `active` instant `t`:
   otherwise none.
 - **domain**: the browser event's domain; otherwise the window's domain if the window is used;
   otherwise none.
-- **title**: the window's title if used; otherwise the browser event's title. (For display, and
-  for the focus blocks' window fallback.)
+- **title**: the window's title if used and not empty; otherwise the browser event's title.
+  (For display, and for the focus blocks' window fallback.) A browser's window always has an
+  empty title (it fails closed), so a browser's time shows its tab's title once the extension
+  reports it (I4), and stays "page hidden" without it.
 
 A **segment** is a maximal interval with the same state and attributes. Every metric below is a
 sum or scan over segments; equivalently, over instants.

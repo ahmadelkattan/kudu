@@ -33,6 +33,10 @@ pub struct Names {
     pub mcp_server: &'static str,
     /// The code-signing identity `codesign -s` is given (a name it matches in the Keychain).
     pub signing_identity: &'static str,
+    /// The browser extension's id (I4): the native-messaging host lets only this extension in
+    /// (`allowed_origins`). The dev id is fixed by the public key in `extension/manifest.json`;
+    /// the release id comes with the store listing (Phase C), so it is `None` until then.
+    pub extension_id: Option<&'static str>,
 }
 
 impl Names {
@@ -49,6 +53,13 @@ impl Names {
     /// The browser extension's native-messaging host (I4).
     pub const fn native_messaging_host(&self) -> &'static str {
         self.bundle_id
+    }
+
+    /// The origin a browser gives the native-messaging host for this build's extension:
+    /// `chrome-extension://<id>/`.
+    pub fn extension_origin(&self) -> Option<String> {
+        self.extension_id
+            .map(|id| format!("chrome-extension://{id}/"))
     }
 
     /// The Windows named pipe for one user's daemon (I3). Pipe names are machine-wide, so the
@@ -86,6 +97,7 @@ pub const DEV: Names = Names {
     // The self-signed certificate made before the rename. It stays: a new one would need a
     // new Accessibility grant and new "Always Allow" approvals.
     signing_identity: LEGACY_SIGNING_IDENTITY,
+    extension_id: Some("ipgmkjgdpdebnbibeegemffleikdpmcn"),
 };
 
 /// The release, from the alpha on.
@@ -98,6 +110,7 @@ pub const RELEASE: Names = Names {
     mcp_server: "kudu",
     // `codesign` matches the start of the certificate's name; the full name carries the team.
     signing_identity: "Developer ID Application",
+    extension_id: None,
 };
 
 /// The names this build uses. Switches to [`RELEASE`] for the alpha's packaging.
@@ -115,6 +128,18 @@ pub const LOCK_FILE: &str = "daemon.lock";
 pub const LOG_FILE: &str = "daemon.log";
 /// What `export` writes as its `format`.
 pub const EXPORT_FORMAT: &str = "kudu-export";
+
+/// `extension/brand.js`: the names the browser extension needs, as a JavaScript module. The
+/// extension is loaded as it is in the repository, so the file is committed;
+/// `kudu brand --extension-js` prints it and a test checks the two agree.
+pub fn extension_brand_js() -> String {
+    format!(
+        "// Generated from crates/brand by `{BIN} brand --extension-js`. Do not edit: a test\n\
+         // checks this file against the brand.\n\
+         export const NATIVE_HOST = \"{}\";\n",
+        ACTIVE.native_messaging_host()
+    )
+}
 
 /// Every environment variable the product or its scripts read starts with this.
 pub const ENV_PREFIX: &str = "KUDU_";
@@ -170,6 +195,9 @@ pub fn all() -> Vec<(String, String)> {
         add("windows_pipe(user)", n.windows_pipe("user"));
         add("credential_target(default)", n.credential_target("default"));
         add("windows_window_class", n.windows_window_class());
+        if let Some(id) = n.extension_id {
+            add("extension_id", id.into());
+        }
     }
     for (name, value) in [
         ("BIN", BIN),
@@ -232,6 +260,19 @@ mod tests {
         assert_ne!(DEV.folder_linux, RELEASE.folder_linux);
         assert_ne!(DEV.app_bundle, RELEASE.app_bundle);
         assert_ne!(DEV.mcp_server, RELEASE.mcp_server);
+        assert_ne!(DEV.extension_id, RELEASE.extension_id);
+    }
+
+    #[test]
+    fn the_extension_id_is_a_chrome_id() {
+        let id = DEV.extension_id.unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(id.bytes().all(|b| (b'a'..=b'p').contains(&b)));
+        assert_eq!(
+            DEV.extension_origin().unwrap(),
+            format!("chrome-extension://{id}/")
+        );
+        assert!(extension_brand_js().contains(DEV.native_messaging_host()));
     }
 
     #[test]

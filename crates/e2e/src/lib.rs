@@ -11,3 +11,7 @@ mod imp;
 
 #[cfg(any(target_os = "macos", windows))]
 pub use imp::*;
+
+/// The browser extension's tests (I4): Chrome for Testing, a local web server, DevTools.
+#[cfg(target_os = "macos")]
+pub mod browser;

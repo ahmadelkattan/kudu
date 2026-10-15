@@ -9,7 +9,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::sync::OnceLock;
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_FILE_NOT_FOUND, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
@@ -21,8 +21,9 @@ use windows::Win32::Security::{
 };
 use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE,
+    REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -435,6 +436,54 @@ pub fn has_console_window() -> bool {
         // Alone on the console: it was made for this process.
         GetConsoleProcessList(&mut pids) == 1
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// The browser extension's native-messaging host (I4): one subkey per browser under HKCU,
+// its default value the manifest file's path (crates/daemon/src/browsers.rs).
+
+fn create_key(subkey: &str) -> io::Result<HKEY> {
+    let path = wide(subkey);
+    let mut key = HKEY::default();
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(path.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE | KEY_QUERY_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+        .ok()
+        .map_err(io::Error::other)?;
+    }
+    Ok(key)
+}
+
+/// Sets `subkey`'s default (unnamed) value to `value`, creating the key if needed.
+pub fn set_key_default(subkey: &str, value: &str) -> io::Result<()> {
+    let key = create_key(subkey)?;
+    let data = wide(value);
+    let bytes: &[u8] = unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), data.len() * 2) };
+    let r = unsafe { RegSetValueExW(key, PCWSTR::null(), None, REG_SZ, Some(bytes)) };
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    r.ok().map_err(io::Error::other)
+}
+
+/// Deletes `subkey` under HKCU. `Ok(false)` if it didn't exist.
+pub fn delete_key(subkey: &str) -> io::Result<bool> {
+    let path = wide(subkey);
+    let r = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr())) };
+    if r == ERROR_FILE_NOT_FOUND {
+        return Ok(false);
+    }
+    r.ok().map_err(io::Error::other)?;
+    Ok(true)
 }
 
 #[cfg(test)]

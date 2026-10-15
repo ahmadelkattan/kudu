@@ -6,19 +6,24 @@
 //! reads data. A crash loses at most the last 5 s.
 
 use crate::paths::Paths;
-use crate::proto::{ProbeEvent, Request, Response, SettingsReport, StatusReport};
+use crate::proto::{
+    BrowserStatus, ProbeEvent, Request, Response, SettingsReport, StatusReport, TabReport,
+};
 use crate::zone::LocalZone;
 use kudu_brand::BIN;
-use kudu_capture::{BucketKind, Signal, Sink, SystemTransition};
+use kudu_capture::{
+    BrowserObs, BucketKind, BucketRef, Heartbeat, Observation, Signal, Sink, SystemTransition,
+};
 use kudu_core::heartbeat::Outcome;
 use kudu_core::key::KeyProvider;
 use kudu_core::metrics::{self, MetricsConfig};
 use kudu_core::model::EventData;
-use kudu_core::privacy::{Policy, PAGE_HIDDEN};
+use kudu_core::privacy::{is_extension_page, normalize_app_id, normalize_url, Policy, PAGE_HIDDEN};
 use kudu_core::recorder::{self, Recorder};
 use kudu_core::store::Store;
 use kudu_core::time::DAY_MS;
 use kudu_core::Ms;
+use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
@@ -30,6 +35,38 @@ pub const SETTING_METRICS_CONFIG: &str = "metrics_config";
 
 pub const FLUSH_EVERY_MS: Ms = 5_000;
 pub const REOPEN_EVERY_MS: Ms = 60_000;
+/// The longest URL and title kept from the extension, in characters.
+pub const MAX_TAB_URL: usize = 4_000;
+pub const MAX_TAB_TITLE: usize = 1_000;
+
+/// The watcher name of one browser's bucket: its extension. The store tells buckets apart by
+/// kind, watcher and host, so each browser has its own (`ext-com.google.chrome`). It carries no
+/// product name (docs/BRAND.md).
+pub fn browser_watcher(browser: &str) -> String {
+    format!("ext-{browser}")
+}
+
+/// What the daemon knows of one browser's tab in front (I4). The extension reports only
+/// changes; the daemon extends the last tab with its own tick while that browser is in front.
+#[derive(Default)]
+struct BrowserState {
+    /// The last tab described; `None` when the extension said no tab is in front.
+    tab: Option<BrowserObs>,
+    /// Whether `tab` may be extended: the extension has reported since the browser last left
+    /// the front. A browser whose extension is gone (disabled, removed) goes quiet the first
+    /// time another app comes to the front, so its page stays hidden rather than stale.
+    live: bool,
+    session: String,
+    seq: u64,
+    status: BrowserStatus,
+}
+
+fn truncate(mut s: String, max: usize) -> String {
+    if let Some((i, _)) = s.char_indices().nth(max) {
+        s.truncate(i);
+    }
+    s
+}
 
 pub enum Msg {
     Signal(Signal),
@@ -95,6 +132,8 @@ pub struct Service {
     signals: u64,
     frontmost: Option<String>,
     probes: Vec<(Sender<ProbeEvent>, bool)>,
+    browsers: BTreeMap<String, BrowserState>,
+    test_frontmost: Option<String>,
 }
 
 impl Service {
@@ -113,6 +152,8 @@ impl Service {
             signals: 0,
             frontmost: None,
             probes: Vec::new(),
+            browsers: BTreeMap::new(),
+            test_frontmost: None,
             cfg: {
                 if cfg.flush_every_ms <= 0 {
                     cfg.flush_every_ms = FLUSH_EVERY_MS;
@@ -139,6 +180,19 @@ impl Service {
 
     pub fn set_watcher(&mut self, w: Box<dyn WatcherInfo>) {
         self.cfg.watcher = Some(w);
+    }
+
+    /// Tests only (`daemon --test-frontmost`): the app treated as in front for the browser
+    /// extension's tab.
+    pub fn set_test_frontmost(&mut self, app: Option<String>) {
+        self.test_frontmost = app.map(|a| normalize_app_id(&a));
+    }
+
+    /// The app in front, as far as the browser extension's tab is concerned.
+    fn browser_front(&self) -> Option<String> {
+        self.test_frontmost
+            .clone()
+            .or_else(|| self.frontmost.clone())
     }
 
     fn mirror_policy(&self) {
@@ -251,6 +305,10 @@ impl Service {
                 eprintln!("{BIN} daemon: tick failed: {e}");
             }
         }
+        // The browser in front keeps its last tab for this second too.
+        if let Some(front) = self.browser_front() {
+            self.extend_tab(&front, now);
+        }
         if now - self.last_flush >= self.cfg.flush_every_ms {
             self.flush(now);
         }
@@ -270,10 +328,11 @@ impl Service {
                 Ok((outcome, data)) => {
                     if hb.bucket.kind == BucketKind::App {
                         if let Some(d) = &data {
-                            self.frontmost = Some(match d {
+                            let front = match d {
                                 EventData::App { app_id, .. } => app_id.clone(),
                                 _ => "excluded".into(),
-                            });
+                            };
+                            self.set_frontmost(front);
                         }
                     }
                     self.probe_heartbeat(hb.bucket.kind, hb.ts, outcome, data);
@@ -350,11 +409,139 @@ impl Service {
             .retain(|(tx, all)| !(change || *all) || tx.send(ev.clone()).is_ok());
     }
 
+    /// The app in front changed: a browser that left it stops being extended until its
+    /// extension reports again.
+    fn set_frontmost(&mut self, front: String) {
+        if self.frontmost.as_deref() != Some(front.as_str()) {
+            if let Some(st) = self
+                .frontmost
+                .as_deref()
+                .and_then(|old| self.browsers.get_mut(old))
+            {
+                st.live = false;
+            }
+        }
+        self.frontmost = Some(front);
+    }
+
+    /// Sends a heartbeat for `browser`'s last tab at `now`, if the extension has described one
+    /// since the browser came to the front.
+    fn extend_tab(&mut self, browser: &str, now: Ms) {
+        let Some(obs) = self
+            .browsers
+            .get(browser)
+            .filter(|st| st.live)
+            .and_then(|st| st.tab.clone())
+        else {
+            return;
+        };
+        let bucket = BucketRef::browser(browser_watcher(browser), self.cfg.host.clone(), browser);
+        self.signal(Signal::Heartbeat(Heartbeat {
+            bucket,
+            ts: now,
+            obs: Observation::Browser(obs),
+        }));
+    }
+
+    /// A report from a browser's extension, through the native-messaging host.
+    fn browser_tab(
+        &mut self,
+        now: Ms,
+        browser: String,
+        session: String,
+        seq: u64,
+        tab: Option<TabReport>,
+    ) -> Response {
+        let Some(rec) = self.rec.as_ref() else {
+            return Response::err(format!(
+                "the store is not open: {}",
+                self.store_error.as_deref().unwrap_or("unknown error")
+            ));
+        };
+        let browser = normalize_app_id(&browser);
+        if browser.is_empty() {
+            return Response::err("a tab report names no browser");
+        }
+        let policy = rec.policy().clone();
+        let rules_version = policy.domain_rules_version();
+        let st = self.browsers.entry(browser.clone()).or_default();
+        st.status.browser = browser.clone();
+        if st.session == session && seq <= st.seq {
+            // An older message overtaken by a newer one (each comes in its own host process).
+            st.status.stale += 1;
+            return Response::ok(
+                serde_json::json!({ "stale": true, "rules_version": rules_version }),
+            );
+        }
+        st.session = session;
+        st.seq = seq;
+        st.status.reports += 1;
+        st.status.last_report_ms = Some(now);
+        st.tab = tab.map(|t| {
+            if t.private || t.excluded {
+                // Nothing but the flag may come with these: refuse anything else, and keep
+                // nothing of it.
+                if t.url.is_some() || t.title.is_some() {
+                    st.status.refused += 1;
+                }
+                return BrowserObs {
+                    url: String::new(),
+                    title: String::new(),
+                    private: t.private,
+                    excluded: t.excluded,
+                };
+            }
+            let url = truncate(t.url.unwrap_or_default(), MAX_TAB_URL);
+            // The extension applies the same exclusions before it sends; the core applies them
+            // again to whatever it is given. A page that should have been dropped is counted.
+            if normalize_url(&url).is_some_and(|u| {
+                is_extension_page(&u.url) || u.host.is_some_and(|h| policy.host_excluded(&h))
+            }) {
+                st.status.refused += 1;
+            }
+            BrowserObs {
+                url,
+                title: truncate(t.title.unwrap_or_default(), MAX_TAB_TITLE),
+                private: false,
+                excluded: false,
+            }
+        });
+        st.live = true;
+        if self.browser_front().as_deref() == Some(browser.as_str()) {
+            self.extend_tab(&browser, now);
+        }
+        Response::ok(serde_json::json!({ "rules_version": rules_version }))
+    }
+
+    fn browser_rules(&self) -> Response {
+        let Some(rec) = self.rec.as_ref() else {
+            return Response::err(format!(
+                "the store is not open: {}",
+                self.store_error.as_deref().unwrap_or("unknown error")
+            ));
+        };
+        let p = rec.policy();
+        Response::ok(serde_json::json!({
+            "rules": p.domain_rules(),
+            "version": p.domain_rules_version(),
+        }))
+    }
+
     fn request(&mut self, req: Request) -> Response {
         let now = now_ms();
         if req.reads_data() {
             self.flush(now);
         }
+        let req = match req {
+            Request::BrowserTab {
+                browser,
+                session,
+                seq,
+                tab,
+            } => return self.browser_tab(now, browser, session, seq, tab),
+            Request::BrowserRules => return self.browser_rules(),
+            other => other,
+        };
         if let Request::Status = req {
             return Response::ok(self.status(now));
         }
@@ -375,7 +562,12 @@ impl Service {
         let host = self.cfg.host.clone();
         let result: kudu_core::Result<serde_json::Value> = (|| {
             Ok(match req {
-                Request::Status | Request::Wipe | Request::Shutdown | Request::Probe { .. } => {
+                Request::Status
+                | Request::Wipe
+                | Request::Shutdown
+                | Request::Probe { .. }
+                | Request::BrowserTab { .. }
+                | Request::BrowserRules => {
                     unreachable!()
                 }
                 Request::Pause { minutes } => {
@@ -525,6 +717,16 @@ impl Service {
             dropped_locked: stats.map(|s| s.1.dropped_locked).unwrap_or(0),
             last_retention_ms: self.last_retention,
             watcher: w.map(|w| w.status()),
+            browsers: self
+                .browsers
+                .iter()
+                .map(|(b, st)| BrowserStatus {
+                    in_front: self.browser_front().as_deref() == Some(b.as_str())
+                        && st.live
+                        && st.tab.is_some(),
+                    ..st.status.clone()
+                })
+                .collect(),
         }
     }
 }
@@ -573,7 +775,7 @@ pub fn describe(d: &EventData) -> String {
             s
         }
         EventData::Afk { idle } => if *idle { "idle" } else { "active" }.into(),
-        EventData::Browser { url, title, .. } => format!("{title:?} {url}"),
+        EventData::Browser { url, title, .. } => format!("tab {title:?} {url}"),
         EventData::Locked => "locked".into(),
         EventData::Asleep => "asleep".into(),
         EventData::ClockJump { delta_ms } => format!("clock jump {delta_ms} ms"),

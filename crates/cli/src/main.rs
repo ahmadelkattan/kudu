@@ -69,6 +69,9 @@ enum Command {
         /// (the login item runs this).
         #[arg(long, hide = true)]
         supervise: bool,
+        /// Tests only: treat this app as the one in front for the browser extension's tab.
+        #[arg(long, hide = true)]
+        test_frontmost: Option<String>,
     },
     /// Install the daemon as a login item (a LaunchAgent on macOS, a Run entry on Windows) and
     /// start it.
@@ -156,6 +159,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Today's time per known tool (AI chat, docs, mail, chat …), from the tool registry
+    /// shipped in the binary. A page's domain counts before its browser.
+    Tools {
+        /// YYYY-MM-DD, `today`, or `last` (as for `metrics`).
+        #[arg(long)]
+        day: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Delete a range of events.
     Delete {
         /// The hour before now.
@@ -217,6 +229,9 @@ enum Command {
         /// One JSON object.
         #[arg(long)]
         json: bool,
+        /// `extension/brand.js`, the names the browser extension needs.
+        #[arg(long)]
+        extension_js: bool,
     },
 }
 
@@ -224,10 +239,29 @@ fn main() {
     // Files this binary creates (the database and its WAL, exports) are readable by the user
     // only.
     kudu_daemon::run::private_umask();
+    // A browser starting the native-messaging host passes the extension's origin first.
+    if let Some(origin) = std::env::args().nth(1) {
+        if kudu_daemon::native_host::is_extension_origin(&origin) {
+            std::process::exit(native_host(&origin));
+        }
+    }
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
+}
+
+/// The native-messaging host: relays the extension's messages to the daemon of the default
+/// store (or of the store `KUDU_DB` names, as the tests do).
+fn native_host(origin: &str) -> i32 {
+    let db = match std::env::var_os(kudu_brand::ENV_DB) {
+        Some(p) => PathBuf::from(p),
+        None => match paths::default_db() {
+            Ok(p) => p,
+            Err(_) => return 1,
+        },
+    };
+    kudu_daemon::native_host::run(origin, &Paths::for_db(&db))
 }
 
 fn run() -> CliResult<()> {
@@ -237,7 +271,14 @@ fn run() -> CliResult<()> {
             test_notifications,
             flush_every_ms,
             supervise,
-        } => cmd_daemon(&cli, *test_notifications, *flush_every_ms, *supervise),
+            test_frontmost,
+        } => cmd_daemon(
+            &cli,
+            *test_notifications,
+            *flush_every_ms,
+            *supervise,
+            test_frontmost.clone(),
+        ),
         Command::Install {
             label,
             allow_unbundled,
@@ -270,6 +311,7 @@ fn run() -> CliResult<()> {
             json,
         } => cmd_metrics(&cli, day.clone(), from.clone(), to.clone(), *week, *json),
         Command::Timeline { day, json } => cmd_timeline(&cli, day.clone(), *json),
+        Command::Tools { day, json } => cmd_tools(&cli, day.clone(), *json),
         Command::Delete {
             last_hour,
             today,
@@ -284,7 +326,11 @@ fn run() -> CliResult<()> {
         Command::Exclude { app, domain } => cmd_exclude(&cli, app.clone(), domain.clone()),
         Command::Retention { days, off } => cmd_retention(&cli, *days, *off),
         Command::Prune => cmd_prune(&cli),
-        Command::Brand { shell, json } => cmd_brand(*shell, *json),
+        Command::Brand {
+            shell,
+            json,
+            extension_js,
+        } => cmd_brand(*shell, *json, *extension_js),
     }
 }
 
@@ -501,6 +547,7 @@ fn cmd_daemon(
     test_notifications: bool,
     flush_every_ms: i64,
     _supervise: bool,
+    test_frontmost: Option<String>,
 ) -> CliResult<()> {
     // launchd keeps the daemon alive on macOS; `--supervise` is Windows' login item.
     kudu_daemon::run::run(kudu_daemon::run::DaemonOptions {
@@ -509,6 +556,7 @@ fn cmd_daemon(
         host: cli.host.clone(),
         test_notifications,
         flush_every_ms,
+        test_frontmost,
     })?;
     Ok(())
 }
@@ -548,6 +596,7 @@ fn cmd_daemon(
     test_notifications: bool,
     flush_every_ms: i64,
     supervise: bool,
+    test_frontmost: Option<String>,
 ) -> CliResult<()> {
     if supervise {
         let mut args = store_args(cli);
@@ -577,6 +626,7 @@ fn cmd_daemon(
         host: cli.host.clone(),
         test_notifications,
         flush_every_ms,
+        test_frontmost,
     })?;
     Ok(())
 }
@@ -640,6 +690,7 @@ fn cmd_install(
             None => paths::default_log()?,
         },
     };
+    register_browsers(cli, label, &agent.program)?;
     if launchd::loaded(label) {
         println!("stopping the daemon that is running (it flushes first)");
     }
@@ -734,6 +785,7 @@ fn cmd_install(
     let exe = winlogin::installed_exe(&ACTIVE, label)?;
     winlogin::install_binary(&std::env::current_exe()?, &exe)?;
     println!("binary: {}", exe.display());
+    register_browsers(cli, label, &exe)?;
     let mut args = store_args(cli);
     args.push("daemon".into());
     if test_notifications {
@@ -776,6 +828,73 @@ fn cmd_install(
     _t: bool,
 ) -> CliResult<()> {
     Err("there is no login item on this OS".into())
+}
+
+/// Registers the browser extension's native-messaging host with every installed Chromium
+/// browser (docs/BROWSER_EXTENSION.md). Only for the real install: a test label or another
+/// store never touches the browsers' folders.
+#[cfg(any(target_os = "macos", windows))]
+fn register_browsers(cli: &Cli, label: &str, exe: &std::path::Path) -> CliResult<()> {
+    if cli.db.is_some() || label != ACTIVE.launchd_label() {
+        println!("browser extension: host not registered (a test install)");
+        return Ok(());
+    }
+    let Some(origin) = ACTIVE.extension_origin() else {
+        return Ok(());
+    };
+    let host = ACTIVE.native_messaging_host();
+    #[cfg(target_os = "macos")]
+    let registered = {
+        let home = paths::home()?;
+        let apps = [PathBuf::from("/Applications"), home.join("Applications")];
+        kudu_daemon::browsers::register_mac(&home, &apps, host, exe, &origin)?
+    };
+    #[cfg(windows)]
+    let registered = {
+        let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+        let dir = exe.parent().ok_or("the installed binary has no folder")?;
+        kudu_daemon::browsers::register_windows(
+            std::path::Path::new(&local),
+            dir,
+            host,
+            exe,
+            &origin,
+        )?
+    };
+    if registered.is_empty() {
+        println!(
+            "browser extension: no Chrome, Edge, Brave or Arc found; install one, then run the \
+             install again"
+        );
+    }
+    for r in &registered {
+        println!("browser extension host: {} ({})", r.browser, r.location);
+    }
+    Ok(())
+}
+
+/// Removes the native-messaging host from every browser (only the real install's).
+#[cfg(any(target_os = "macos", windows))]
+fn unregister_browsers(label: &str) -> CliResult<()> {
+    if label != ACTIVE.launchd_label() {
+        return Ok(());
+    }
+    let host = ACTIVE.native_messaging_host();
+    #[cfg(target_os = "macos")]
+    let removed: Vec<String> = kudu_daemon::browsers::unregister_mac(&paths::home()?, host)?
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    #[cfg(windows)]
+    let removed: Vec<String> = {
+        let exe = kudu_daemon::winlogin::installed_exe(&ACTIVE, label)?;
+        let dir = exe.parent().ok_or("the installed binary has no folder")?;
+        kudu_daemon::browsers::unregister_windows(dir, host)?
+    };
+    for r in removed {
+        println!("removed the browser extension host {r}");
+    }
+    Ok(())
 }
 
 /// How many times `install` asks macOS to let the daemon read the key before giving up.
@@ -870,6 +989,7 @@ fn cmd_check_key(cli: &Cli) -> CliResult<()> {
 #[cfg(target_os = "macos")]
 fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
     let lock = store_paths(cli)?.lock;
+    unregister_browsers(label)?;
     match kudu_daemon::launchd::uninstall(label, Some(&lock))? {
         Some(p) => println!("stopped the daemon and removed {}", p.display()),
         None => println!("no login item {label} was installed"),
@@ -883,6 +1003,7 @@ fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
 #[cfg(windows)]
 fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
     use kudu_daemon::winlogin;
+    unregister_browsers(label)?;
     match kudu_daemon::win::delete_run_value(label)? {
         true => println!("removed the login item {label}"),
         false => println!("no login item {label} was installed"),
@@ -1138,6 +1259,17 @@ fn cmd_metrics(
 }
 
 fn cmd_timeline(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
+    let (segs, tz) = day_segments(cli, day)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&segs)?);
+    } else {
+        render::print_timeline(&segs, tz.as_ref());
+    }
+    Ok(())
+}
+
+/// One day's timeline (today by default), through the daemon or from the store.
+fn day_segments(cli: &Cli, day: Option<String>) -> CliResult<(Vec<Segment>, Box<dyn TimeZone>)> {
     let mut a = access(cli)?;
     let day = resolve_last_day(cli, &mut a, day)?;
     let (segs, tz): (Vec<Segment>, Box<dyn TimeZone>) = match a {
@@ -1168,10 +1300,17 @@ fn cmd_timeline(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
             (metrics::timeline(&d.store, &host, from, to)?, tz)
         }
     };
+    Ok((segs, tz))
+}
+
+/// Time per known tool for one day (the registry shipped in the binary, `kudu_core::tools`).
+fn cmd_tools(cli: &Cli, day: Option<String>, json: bool) -> CliResult<()> {
+    let (segs, _tz) = day_segments(cli, day)?;
+    let report = kudu_core::tools::report(kudu_core::tools::Registry::builtin(), &segs);
     if json {
-        println!("{}", serde_json::to_string_pretty(&segs)?);
+        println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        render::print_timeline(&segs, tz.as_ref());
+        println!("{report}");
     }
     Ok(())
 }
@@ -1394,6 +1533,27 @@ fn print_daemon_status(st: &StatusReport) {
     );
     if let Some(w) = &st.watcher {
         println!("{}", watcher_line(w));
+    }
+    if st.browsers.is_empty() {
+        println!("browser extension: no report since the daemon started");
+    }
+    for b in &st.browsers {
+        let mut line = format!(
+            "browser extension: {} ({} reports, last {}",
+            b.browser,
+            b.reports,
+            fmt_ago(st.now_ms, b.last_report_ms)
+        );
+        if b.in_front {
+            line += ", its tab is in front";
+        }
+        if b.refused > 0 {
+            line += &format!(
+                ", {} REFUSED: it sent a private or excluded page's address or title",
+                b.refused
+            );
+        }
+        println!("{line})");
     }
 }
 
@@ -1720,6 +1880,7 @@ fn brand_vars() -> CliResult<Vec<(&'static str, String)>> {
         ("KEYCHAIN_SERVICE", n.keychain_service().into()),
         ("SIGNING_IDENTITY", n.signing_identity.into()),
         ("NATIVE_MESSAGING_HOST", n.native_messaging_host().into()),
+        ("EXTENSION_ID", n.extension_id.unwrap_or_default().into()),
         ("MCP_SERVER", n.mcp_server.into()),
         ("DATA_DIR", show(data.clone())),
         ("DB", show(data.join(DB_FILE))),
@@ -1751,7 +1912,11 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn cmd_brand(shell: bool, json: bool) -> CliResult<()> {
+fn cmd_brand(shell: bool, json: bool, extension_js: bool) -> CliResult<()> {
+    if extension_js {
+        print!("{}", kudu_brand::extension_brand_js());
+        return Ok(());
+    }
     let vars = brand_vars()?;
     if shell {
         for (k, v) in &vars {

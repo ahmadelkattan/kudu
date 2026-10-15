@@ -286,8 +286,10 @@ fn browser_windows_fail_closed_without_the_extension() {
         .iter()
         .find(|s| s.app.as_deref() == Some("com.apple.safari"))
         .unwrap();
-    assert_eq!(safari.title.as_deref(), Some(""));
+    // Without the extension the page stays hidden: no title, document or domain.
+    assert_eq!(safari.title, None);
     assert_eq!(safari.doc, None);
+    assert_eq!(safari.domain, None);
 
     let decrypted_live = [decrypted_db(&path, &key), decrypted_wal(&path, &key)].concat();
     store.checkpoint().unwrap();

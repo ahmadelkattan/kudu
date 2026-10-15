@@ -575,3 +575,17 @@ fn the_scanners_catch_names_and_let_identifiers_through() {
         &format!("pub const OTHER: &str = \"{old}\";")
     ));
 }
+
+// -------------------------------------------------------------------------------------------
+// Test 3: the browser extension's names are the brand's (I4). The extension is loaded as it
+// is in the repository, so its names are a committed, generated file.
+
+#[test]
+fn the_extension_names_come_from_the_brand() {
+    let js = std::fs::read_to_string(root().join("extension/brand.js")).unwrap();
+    assert_eq!(
+        js,
+        kudu_brand::extension_brand_js(),
+        "extension/brand.js is stale: run `kudu brand --extension-js > extension/brand.js`"
+    );
+}

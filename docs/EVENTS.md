@@ -27,7 +27,26 @@ One bucket per kind, watcher and host. `BucketRef { kind, watcher, host, app }`.
 | `calendar` | reserved for later; nothing writes it yet | — |
 
 A browser bucket names the browser it lives in (`BucketRef.app`, e.g. `com.google.chrome`), so
-browser time can be joined to the frontmost app without storing the app on every event.
+browser time can be joined to the frontmost app without storing the app on every event. Its
+watcher name is `ext-` and the browser's app id (`ext-com.google.chrome`): the store tells
+buckets apart by kind, watcher and host, so each browser has its own.
+
+### How the extension's tab becomes heartbeats (I4)
+
+The extension reports only changes ([BROWSER_EXTENSION.md](BROWSER_EXTENSION.md)); the daemon
+turns them into heartbeats:
+
+- a report sends a heartbeat at once if that browser is the app in front, and at every 1 s
+  tick after that while it stays in front;
+- the browser is named by the native host from the OS, never by the extension;
+- when another app comes to the front, the tab is no longer extended until the extension
+  reports again (it does on every focus change), so a removed extension leaves the page hidden
+  rather than stale;
+- a report numbered lower than the last one of the same session is dropped (each arrives in
+  its own host process);
+- `none` (no tab the extension may see) stops the tab;
+- a private tab is a browser observation with `private`, an excluded page one with `excluded`
+  (`BrowserObs.excluded`), with no URL or title: both become excluded time.
 
 Any heartbeat bucket can also hold **excluded** events: an interval with no app, title, URL or
 reason. See [Privacy](#privacy).
@@ -47,7 +66,8 @@ reason. See [Privacy](#privacy).
   6. apply [redaction](#redaction) to the result.
 
   Other schemes (`chrome://`, `about:`, `file://`) keep `scheme:rest` with the query and fragment
-  dropped, and have no domain.
+  dropped, and have no domain. A URL that carries its content (`data:`, `blob:`,
+  `javascript:`, `filesystem:`) keeps only its scheme.
 - **Domain**: the normalised URL's host with one leading `www.` removed and no port.
 
 ## The heartbeat API
@@ -108,12 +128,15 @@ alone** (window: same app, document, URL, domain, edited and untitled; tab: same
 | case | condition | result |
 |---|---|---|
 | a change after a title that held | the title last changed at least 5 s ago | split at once, as any change |
-| a change while the title is still changing | the title last changed under 5 s ago | the event extends and keeps its title; the new title waits |
+| a page's, document's or app's first title | the event began with a new page, document or app (not with a title change), and its title hasn't changed yet | split at once: a page loads, then its title arrives a moment later, and that title is the page's |
+| a change while the title is still changing | the title last changed under 5 s ago, and the event began with a title change (or its title already changed once) | the event extends and keeps its title; the new title waits |
 | the waiting title holds | seen again 5 s or more after it appeared | the event ends where the new title appeared; a new event starts there with it |
 | back to the event's own title | before the other settled | the event extends; nothing waits |
 
 So a spinner the list doesn't know becomes one event with its first frame's title, and when
 the title settles the new title's event starts at the instant it first showed, not 5 s late.
+(The store only moves a written event's ends, never its data, so a title is never rewritten
+in place once written.)
 A title that held under 5 s between two others (clicking through channels) is folded into the
 one before. The fold never crosses a gap, a lock, a pause or a clock jump: those close the
 event as before.
@@ -187,7 +210,10 @@ An observation becomes the data `Excluded` (no app, title, URL, path or reason) 
 - **app**: its app id is on the excluded-app list (default: password managers and keychains, see
   `crates/core/src/privacy/defaults.rs`), plus the user's additions; or
 - **window**: its app id is excluded, or it is `private`, or its URL's domain is excluded; or
-- **browser**: it is `private`, or its URL's domain is excluded.
+- **browser**: it is `private`, or the extension marked it `excluded`, or its URL's domain is
+  excluded, or its URL is another extension's page (`chrome-extension:`, `moz-extension:` …:
+  a password manager's vault, a wallet). Window URLs of other extensions' pages are excluded
+  the same way.
 
 A domain rule `d` matches a host equal to `d` or ending in `.d`. A rule `*.d` matches only hosts
 ending in `.d` (for whole top-level domains such as `*.bank`). A rule `d.*` matches hosts whose

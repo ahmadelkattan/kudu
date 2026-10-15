@@ -176,6 +176,8 @@ pub const BROWSER_APPS: &[&str] = &[
     "com.google.chrome.beta",
     "com.google.chrome.dev",
     "com.google.chrome.canary",
+    // Chrome for Testing (the extension's tests, I4)
+    "com.google.chrome.for.testing",
     "org.chromium.chromium",
     "chrome.exe",
     "chromium.exe",

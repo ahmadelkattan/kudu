@@ -241,3 +241,33 @@ fn status_reports_the_stores_disk_use() {
         .sum();
     assert_eq!(d["total_bytes"].as_u64(), Some(parts));
 }
+
+#[test]
+fn tools_lists_a_days_time_per_known_tool() {
+    // The multi-hat persona's Monday: Slack, VS Code, Chrome on GitHub and Docs, Zoom …
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run(dir.path(), &["ingest", "--persona", "multi-hat"])
+        .status
+        .success());
+    let w = kudu_fixtures::week(
+        kudu_fixtures::PersonaId::MultiHat,
+        kudu_fixtures::DEFAULT_SEED,
+    );
+    let tz = kudu_core::time::FixedOffset::minutes(w.settings.tz_offset_min);
+    let day = kudu_core::time::local(&tz, w.from_ms).date.to_string();
+    let out = run(dir.path(), &["tools", "--day", &day, "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let r: kudu_core::tools::ToolReport = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(r.registry_version, 1);
+    assert!(!r.tools.is_empty(), "{r:?}");
+    // The day's tools and the rest add up to the day's active time outside excluded apps.
+    let m = run(dir.path(), &["metrics", "--day", &day, "--json"]);
+    let m: serde_json::Value = serde_json::from_str(&stdout(&m)).unwrap();
+    let counted: i64 = r.tools.iter().map(|t| t.ms).sum::<i64>() + r.unregistered_ms;
+    assert_eq!(
+        counted,
+        m["active_ms"].as_i64().unwrap() - m["excluded_ms"].as_i64().unwrap()
+    );
+    let text = stdout(&run(dir.path(), &["tools", "--day", &day]));
+    assert!(text.contains("registry version 1"), "{text}");
+}

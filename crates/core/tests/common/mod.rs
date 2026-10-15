@@ -43,6 +43,7 @@ pub fn tab_hb(ts: Ms, url: &str, title: &str, private: bool) -> Signal {
             url: url.into(),
             title: title.into(),
             private,
+            excluded: false,
         }),
     })
 }
