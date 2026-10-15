@@ -84,3 +84,13 @@ heatmap (active minutes per hour, local, Mon-Sun):
 01:48:29–01:48:31  active     com.apple.terminal   /Users/ahmadelkattan/solo
 01:48:31–01:54:06  active     com.anthropic.claudefordesktop Claude
 01:54:06–00:00:00  untracked  -                    -
+
+### Disk
+```
+total 8552
+-rw-------  1 ahmadelkattan  staff     0B Oct 14 19:58 daemon.lock
+-rw-------  1 ahmadelkattan  staff    92K Oct 15 13:28 kudu.db
+-rw-------  1 ahmadelkattan  staff    32K Oct 14 19:58 kudu.db-shm
+-rw-------  1 ahmadelkattan  staff   3.9M Oct 15 13:28 kudu.db-wal
+srw-------  1 ahmadelkattan  staff     0B Oct 14 19:58 kudu.sock
+```
