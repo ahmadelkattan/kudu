@@ -1,7 +1,10 @@
 name: CI
 
+# Actions minutes are scarce: no CI for the Windows laptop's branches (win/*, verified on the
+# laptop itself), and the macOS jobs (10x minutes) only on main and on a manual run.
 on:
   push:
+    branches-ignore: ["win/**"]
   pull_request:
   workflow_dispatch:
 
@@ -17,21 +20,25 @@ env:
 jobs:
   test:
     name: test (${{ matrix.name }})
+    if: ${{ !startsWith(github.head_ref, 'win/') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # macos-13 was retired by GitHub in December 2025; macos-15-intel is the x86_64 image.
-          - { name: macOS Intel, os: macos-15-intel }
-          - { name: macOS Apple Silicon, os: macos-15 }
-          - { name: Windows, os: windows-latest }
-          - { name: Linux, os: ubuntu-latest }
+        # macos-13 was retired by GitHub in December 2025; macos-15-intel is the x86_64 image.
+        # The macOS jobs run only on a push to main or a manual run.
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '[{"name":"macOS Intel","os":"macos-15-intel"},{"name":"macOS Apple Silicon","os":"macos-15"},{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-latest"}]' || '[{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Keep the compiled dependencies (SQLCipher and OpenSSL take most of a cold build)
+          # even when a later step fails.
+          cache-on-failure: true
       - name: Toolchain
         run: rustc --version && cargo --version
       - name: Strawberry Perl for OpenSSL (Windows)
@@ -44,6 +51,10 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked
+      - name: Clippy (Windows)
+        # The lint job runs on Linux, which never compiles the Windows-only code.
+        if: runner.os == 'Windows'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Real key store (macOS Keychain / Windows Credential Manager)
         if: runner.os != 'Linux'
         continue-on-error: true
@@ -74,8 +85,26 @@ jobs:
           name: budget-${{ matrix.os }}
           path: budget.json
           if-no-files-found: ignore
+      - name: Dev build for Windows (unsigned)
+        # The release binary and the per-user install script, zipped. Unsigned: Smart App
+        # Control blocks it, so it is for machines where that is off (README).
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p kudu-cli
+          $names = & ./target/release/kudu.exe brand --json | ConvertFrom-Json
+          $out = Join-Path $env:RUNNER_TEMP 'dev'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "./target/release/$($names.BIN).exe", ./scripts/install-windows.ps1 -Destination $out
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'dev-windows.zip') -Force
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: dev-windows-x64
+          path: ${{ runner.temp }}/dev-windows.zip
 
   lint:
+    if: ${{ !startsWith(github.head_ref, 'win/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +116,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   licences:
+    if: ${{ !startsWith(github.head_ref, 'win/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +125,7 @@ jobs:
           command: check
 
   secrets:
+    if: ${{ !startsWith(github.head_ref, 'win/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
