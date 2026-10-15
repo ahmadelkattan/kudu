@@ -14,6 +14,7 @@
 - Mac first, but Windows must not be late (most customers are on Windows) → shared Rust core, Windows in closed beta before public launch, launch both together. A real Windows laptop is available for testing.
 - Build starts on the current Mac (Monterey, 8 GB) with the llama.cpp local-model path (also the Windows path); a new MacBook Pro arrives 30 Oct for Apple's built-in model. The old Mac stays the worst-case budget test machine.
 - Headline risks = (1) fear of security/data leaks, (2) fear an always-on agent slows the laptop. Product is positioned as "the safe one and the light one".
+- **Third pillar (15 Oct): "the layer above all your tools."** People drown in apps and in a new AI tool or agent every week. Kudu makes any number of them manageable: your stack, what each tool is best for (for you), a "Start with Kudu" launcher, next-step chips and work threads across tools. This keeps Kudu out of the "yet another AI agent app" pile. Spec: `claude/KUDU_TOOL_LAYER.md`.
 - Added segment: "multi-hat builders" — people juggling a job, side project, course and AI tools on one laptop, with general (not billing/review-specific) needs. Likely v1 launch target.
 
 ## Thesis
@@ -33,7 +34,7 @@ A private, cross-tool *analyst* of how one person works: observe behaviour on th
 - Dead/pivoted: Rewind (Meta, shut Dec 2025), Rize ("Whoop for work" 2020 → agency billing), Clockwise (shut 27 Mar 2026), Motion → SMB, Recall reworked.
 
 ## v1 scope
-Context timeline, work rhythm (incl. calendar meeting load), open loops, "where was I", weekly receipts, AI usage mirror, archetype + monthly card, local MCP server. One permission (Accessibility), no screen recording.
+Context timeline, work rhythm (incl. calendar meeting load), open loops, "where was I", weekly receipts, AI usage mirror, archetype + monthly card, local MCP server, and the tool layer (your stack, "preferred for", tool cards, launcher, next-step chips, work threads, sprawl stats). One permission (Accessibility), no screen recording.
 Later: Oura/WHOOP, freelancer mode, Gmail unanswered heuristic, shared-file radar + tracked links, team space (opt-in aggregates) → mpire.
 
 ## Stack
@@ -46,7 +47,8 @@ Tracker <1% CPU avg, ~100 MB RAM, event-driven, no screen capture. Dashboard onl
 Encrypted local DB (Keychain / Credential Manager); no screenshots/keystroke content/audio by default; only network calls = licence + updates, shown in a network log; exclusions + delete last hour/day + export/wipe; open-source capture agent + outside audit; cloud extras opt-in, E2E or aggregates only; never an employer view.
 
 ## Subscriptions with a local app
-Signed licence token (Ed25519) issued at sign-in, verified offline with an embedded public key, refreshed whenever online; expiry = billing period + grace (e.g. 14 days monthly / 30 annual; Adobe checks every 30 days, allows 30–99 days offline). Past grace: Pro pauses, data stays readable/exportable, free tracking continues. Device limits enforced at refresh. Tools: Paddle or Lemon Squeezy (merchant of record, EU VAT), Keygen or a Supabase signing function. Free = local tracking, rhythm, open loops, 14-day history, monthly card. Pro ($6–20/mo band) = full history, receipts/AI summaries, Gmail/Drive/wearables, Mac↔Windows encrypted sync, Claude/ChatGPT connector. Freelancer tier = client timesheets/exports.
+Signed licence token (Ed25519) issued at sign-in, verified offline with an embedded public key, refreshed whenever online; expiry = billing period + grace (e.g. 14 days monthly / 30 annual; Adobe checks every 30 days, allows 30–99 days offline). Past grace, paid features pause, while data stays readable and exportable. Device limits are enforced at refresh. Tools: Paddle or Lemon Squeezy (merchant of record, EU VAT), Keygen or a Supabase signing function.
+**Tiers are on hold (Ahmad, 15 Oct): what's free and what's paid needs a revisit before any licensing work.** The earlier draft (Free: local tracking, rhythm, open loops, 14-day history, monthly card; Pro, $6–20 a month: full history, receipts, AI summaries, integrations, sync, the Claude/ChatGPT connector; a Freelancer tier for timesheets) is not a decision. Until it's revisited, sessions build every feature ungated.
 
 ## Roadmap
 Build sessions I1–I9 to a closed alpha (see `claude/SOLO_BUILD_PLAN.md`): I1 foundations → I2 Mac capture → I3 Windows capture → I4 browser extension → I5 contexts + local model (max) → I5b Apple model (after 30 Oct) → I6 dashboard → I7 open loops + where was I → I8 receipts, AI mirror, card → I9 local MCP, network log, licence stub → alpha (~20 multi-hat builders) → Phase C beta readiness → public launch Mac + Windows.

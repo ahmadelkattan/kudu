@@ -1,6 +1,23 @@
 # Kudu (codename solo): build plan, v1 to closed alpha
 
 ## Status
+- **Real day 1 on the Mac (14–15 Oct), from `docs/dogfood.md`:**
+  - **Budget, live, end of day:** 0.053% of one core, 6.6 MB, 0.96 wakeups a second. Passes the targets
+    and the promise.
+  - **Lock works:** three locked stretches were recorded.
+  - **Disk:** `kudu.db` is 92 KB after the first day; the WAL is 3.9 MB, as expected.
+  - **Sleep is unverified:** "asleep" is 0:00, but the watcher's longest tick gap was 2 h 14 m. Check
+    whether a sleep went unrecorded.
+  - **Findings for the next Mac session (I2b) and for I5–I8:**
+    1. **Focus blocks need a document**, so 66 minutes in the Claude app counted as no focus at all. Apps
+       without documents (chat apps) need a fallback to the app or the context.
+    2. **The Claude desktop app's window title is just "Claude"**, with no conversation title. The tool
+       layer's "preferred for" and tool cards need another source for chat-level detail. Claude is an
+       Electron app, so a deep Accessibility read is off the table.
+    3. **Ahmad's browser is Safari**, which stays "page hidden" until the Safari extension, now planned for
+       Phase C. Consider moving Safari into I4.
+    4. Terminal reports its working folder as the document, which works as a project signal. AnyDesk shows
+       up as an app.
 - **I3 is done on `win/i3` (15 Oct; not merged).**
   - `crates/watcher` is shared with the Mac. `crates/capture-windows`: foreground app with no injection or
     hooks, captions, Office documents through COM, idle, lock, sleep.
@@ -15,7 +32,9 @@
     - The CI change is a patch (`docs/sessions/session_I3_ci_workflow.patch`), because the token lacks the
       workflow scope.
   - **Next:**
-    - **M1 on the Mac:** apply the patch, run the macOS tests and the mutation check, merge `win/i3`.
+    - **I2b on the Mac** (`claude/KUDU_BUILD_I2B_MAC_MERGE_FIXES_PROMPT.md`): verify and merge `win/i3`,
+      then fix what real day 1 showed (sleep, focus without a document, WAL size, a nightly dogfood
+      script, the alias). It replaces M1.
     - **I3b on the laptop:** `claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`.
 - **R1 is done (14 Oct).**
   - Every name now comes from `crates/brand`. Two repo-wide scans keep it that way.
@@ -62,7 +81,11 @@ private on real laptops. Ahmad uses it daily, then a closed alpha of about 20 mu
 - weekly receipts;
 - AI usage mirror;
 - archetype and monthly card;
-- local MCP server.
+- local MCP server;
+- **the layer above all your tools** (`claude/KUDU_TOOL_LAYER.md`): your stack, "preferred for", tool
+  cards, the "Start with Kudu" launcher, next-step chips, work threads, sprawl stats.
+
+**The three things Kudu sells:** safe, light, and above all your tools.
 
 It needs one OS permission (Accessibility on Mac; none on Windows) and no screen recording.
 
@@ -75,7 +98,13 @@ It needs one OS permission (Accessibility on Mac; none on Windows) and no screen
 - **Light:**
   - the tracker stays under 1% CPU on average and about 100 MB of memory;
   - the internal targets for the daemon are tighter: under 0.5% of one core, 30 MB and 2 wakeups a second;
-  - AI runs only in batches, on power and idle, and nothing heavy stays loaded.
+  - AI runs only in batches, on power and idle, and nothing heavy stays loaded;
+  - **disk stays small (decided 15 Oct):**
+    - detailed events are kept for a set period (proposed 90 days), then rolled up into daily summaries
+      per app, document, site and context, and the space is reclaimed;
+    - years of history should fit in a few MB, and raw detail in roughly 100–400 MB a year at most;
+    - the resource meter shows Kudu's disk use next to CPU and memory;
+    - measure it on real days from now on (`du -sh` of the data folder in `dogfood.md`).
 
 ## Machines
 - **Now to 30 Oct:** the current MacBook Air (2015, Intel Core i5-5350U, 2 cores, 8 GB, macOS 12.7.6).
@@ -155,6 +184,9 @@ shared code.
   - Committed files never contain his window titles or file names.
   - **One session at a time:** the Desktop shortcut runs `claude remote-control --capacity 1`, so a
     second session can't start until the first has ended.
+- **No tiers yet.** What's free and what's paid is on hold until Ahmad revisits it. Sessions build every
+  feature ungated and never hard-code tier limits, history caps or a "Pro" label. The I9 licence stub
+  only checks that a token is valid.
 - **No secrets in source.** Out-of-scope work is noted for later, not started.
 - **xhigh effort by default.** Sessions marked **max** say why.
 
@@ -170,18 +202,19 @@ shared code.
 | — | **Ahmad's first real day** (after R1) | `kudu install`, grant Accessibility to **Kudu Dev**, work normally, lock and sleep once, paste the day's budget and metrics into `docs/dogfood.md`; then the e2e tests that need the grant | the next Mac session starts by replaying this day to check the pulse and jitter assumptions |
 | ✅ I3 | **Windows capture** (done 15 Oct on `win/i3`; UI tests 1–5 left for I3b; `claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
 | I3b | **Windows UI tests and a real budget hour** (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
-| I4 | **Browser extension** (Mac + Windows) | a Chrome/Edge/Brave/Arc extension (Manifest V3) → native messaging host (`com.yourkudu.kudu`) → the daemon: URL, title, domain and private flag from the browser itself; private windows dropped inside the extension; browser pages stop being "hidden" once the extension reports them; Safari noted for Phase C | tab activity lands on both OSes; a private window never does; the extension stays silent when the agent is off |
+| I4 | **Browser extension** (Mac + Windows) | a Chrome/Edge/Brave/Arc extension (Manifest V3) → native messaging host (`com.yourkudu.kudu`) → the daemon: URL, title, domain and private flag from the browser itself; private windows dropped inside the extension; browser pages stop being "hidden" once the extension reports them; Safari noted for Phase C; AI tools' page titles and domains (never chat contents) and a local, updatable **tool registry** (`KUDU_TOOL_LAYER.md`) | tab activity lands on both OSes; a private window never does; the extension stays silent when the agent is off |
 
 ## Phase B — Understanding and the product
 
 | | session | builds | done when |
 |---|---|---|---|
-| I5 | **Contexts and the local model** (**max**: this decides the product's accuracy) | context detection (document paths, repo folders, domains, Drive and Docs titles, apps), proposed and confirmed by the user; rules and a cache first; a llama.cpp sidecar with a 0.8B model for unseen titles only, batched on power and idle, unloaded after; a "label my day" tool; the eval | context accuracy on Ahmad's 3 labelled days and on the fixtures recorded as the baseline (the target is set from it); model memory released after every job; no AI work on battery below the threshold |
+| I5 | **Contexts and the local model** (**max**: this decides the product's accuracy) | context detection (document paths, repo folders, domains, Drive and Docs titles, apps), proposed and confirmed by the user; rules and a cache first; a llama.cpp sidecar with a 0.8B model for unseen titles only, batched on power and idle, unloaded after; an **activity type** (coding, writing, analysis, design, communication, research, planning) next to each context; a "label my day" tool for both; the eval | context accuracy on Ahmad's 3 labelled days and on the fixtures recorded as the baseline (the target is set from it); model memory released after every job; no AI work on battery below the threshold |
 | I5b | **Apple's built-in model** (new Mac, after 30 Oct; small) | a provider using Foundation Models on macOS 26+, falling back to llama.cpp elsewhere; the macOS 27 permission wording; `SMAppService` login item on macOS 13+ | the same eval, no worse; no model download on supported Macs |
-| I6 | **Dashboard and rhythm** | a menu-bar/tray popover and the Tauri dashboard: today and week by context, focus heatmap, switches per hour, longest focus block, after-hours time, meeting load from a calendar's private iCal link (no OAuth); the in-app resource meter; the designs from the design track | every number traces to events; closing the dashboard returns memory to the daemon's budget |
-| I7 | **Open loops and "where was I"** | unsaved and untitled documents, documents reopened but left, long-open tabs, abandoned AI chats; a resume card per context with "reopen" (files and URLs) | planted loops caught on both OSes; Ahmad rates a real week's loops and the precision is recorded |
-| I8 | **Receipts, AI usage mirror, the card** | weekly update and standup per context, drafted from facts only, every sentence citing its events; time in Claude, ChatGPT, Cursor and others per context; the archetype and monthly card as an image built from aggregates only | no sentence without evidence; the planted-secret test passes on the card; a weekly receipt Ahmad would actually send |
-| I9 | **Local MCP, network log, licence stub** | a read-only stdio MCP server (`rmcp`, named `kudu`) for Claude Desktop, Claude Code, Codex and Cursor; the network log page; an allowlist test (the agent run behind a proxy: only update and licence hosts); the offline licence-token check against a test issuer | Claude Desktop answers "what did I do on X last Tuesday" through the tool; the network test passes |
+| I6 | **Dashboard and rhythm** | a menu-bar/tray popover and the Tauri dashboard: today and week by context, focus heatmap, switches per hour, longest focus block, after-hours time, meeting load from a calendar's private iCal link (no OAuth); the in-app resource meter; the **Your stack** page and **tool cards**; the designs from the design track | every number traces to events; closing the dashboard returns memory to the daemon's budget |
+| I7 | **Open loops and "where was I"** | unsaved and untitled documents, documents reopened but left, long-open tabs, abandoned AI chats; a resume card per context and per tool with "reopen" (files and URLs); **work threads**: one piece of work linked across tools, and where it stopped | planted loops caught on both OSes; Ahmad rates a real week's loops and the precision is recorded |
+| I8 | **Receipts, AI usage mirror, the card** | weekly update and standup per context, drafted from facts only, every sentence citing its events; the AI mirror as a **"preferred for"** matrix (tool × context × activity type); **next-step chips** from learned sequences (quiet, in the popover); the archetype and monthly card as an image built from aggregates only, with sprawl stats (apps and AI tools used, new, abandoned) | no sentence without evidence; the planted-secret test passes on the card; a weekly receipt Ahmad would actually send |
+| I6b | **"Start with Kudu" launcher** (`KUDU_TOOL_LAYER.md`) | a hotkey and popover box: type the task, get where you usually start that kind of work (from your own history), open it; jump back to any recent work | suggestions match Ahmad's labelled history; the launcher opens in under 150 ms and adds nothing to the daemon's budget |
+| I9 | **Local MCP, network log, licence stub** | a read-only stdio MCP server (`rmcp`, named `kudu`) for Claude Desktop, Claude Code, Codex and Cursor, including the stack, work threads and "where did I stop"; the network log page; an allowlist test (the agent run behind a proxy: only update and licence hosts); the offline licence-token check against a test issuer | Claude Desktop answers "what did I do on X last Tuesday" through the tool; the network test passes |
 
 **Alpha gate (end of Phase B plus packaging):**
 - Ahmad uses it daily on the old Mac, and on the new Mac from 30 Oct.

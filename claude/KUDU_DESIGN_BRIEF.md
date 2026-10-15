@@ -7,6 +7,9 @@
 - **A private analyst of how one person works** across every app on their laptop.
   - It watches quietly, notices patterns, and gives back insight plus small, useful outputs: a "where was I"
     card, a weekly update, open loops.
+- **It's the layer above all your tools.** However many apps and AI tools someone uses, Kudu keeps them
+  manageable. This is a main selling point next to privacy and lightness. Spec:
+  `claude/KUDU_TOOL_LAYER.md`.
 - **It isn't** a chat app or a task agent. Claude and ChatGPT do that, and Kudu feeds them through MCP.
 - **It runs locally:** an always-on agent plus a dashboard that opens on demand. Mac first; Windows soon
   after, where most users are.
@@ -26,8 +29,8 @@
     buddy.
 
 ## Personality
-- **Calm, observant, private, light.** Trust is the product. The two promises are "the safe one" and
-  "the light one".
+- **Calm, observant, private, light.** Trust is the product. The three things it sells: safe, light, and
+  above all your tools.
 - **Not playful-cute.** Avoid looking like heyclicky (a cute AI buddy next to the cursor, lowercase, retro
   Mac) or Otter.ai.
 - **Not corporate or surveillance-like.**
@@ -60,6 +63,11 @@
 6. **Onboarding:** install, the one permission, confirming the auto-detected contexts, the privacy
    promises.
 7. **Privacy and controls page**, plus the network log and the resource meter.
+8. **Your stack:** every app and AI tool with its trend (new, rising, fading, abandoned), and what each one
+   is preferred for. **Tool card:** recent work in one tool, with reopen.
+9. **"Start with Kudu" launcher:** a hotkey box; type the task, get where to start, open it.
+10. **Next-step chips** in the popover (save in Excel → "Next, usually: Claude → Gmail"), and **work
+    threads**: one piece of work's trail across tools, and where it stopped.
 
 ## Data the designs show (use realistic fixture-like data)
 - **Contexts:** job, side project, course, client. They're auto-detected and confirmed by the user, and each
