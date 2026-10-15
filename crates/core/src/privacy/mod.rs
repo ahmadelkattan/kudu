@@ -3,6 +3,7 @@
 
 pub mod defaults;
 pub mod redact;
+pub mod title;
 pub mod url;
 
 use crate::model::EventData;
@@ -10,6 +11,7 @@ use kudu_capture::{AfkObs, Observation};
 use std::collections::HashSet;
 
 pub use redact::redact;
+pub use title::normalize_title;
 pub use url::{normalize_url, NormUrl};
 
 /// The stable form of an app id: ASCII-lowercased and trimmed.
@@ -164,7 +166,7 @@ impl Policy {
                 };
                 EventData::Window {
                     app_id,
-                    title: redact(&w.title).into_owned(),
+                    title: redact(&normalize_title(&w.title)).into_owned(),
                     doc,
                     url,
                     domain,
@@ -190,7 +192,7 @@ impl Policy {
                 EventData::Browser {
                     url,
                     domain,
-                    title: redact(&b.title).into_owned(),
+                    title: redact(&normalize_title(&b.title)).into_owned(),
                 }
             }
         }

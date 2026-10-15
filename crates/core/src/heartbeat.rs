@@ -14,6 +14,10 @@ pub const DEFAULT_JITTER_MS: Ms = 1_000;
 pub const MAX_EVENT_MS: Ms = 3_600_000;
 /// The watcher name the core uses for markers it records itself (detected clock jumps).
 pub const CORE_WATCHER: &str = "core";
+/// A window's or tab's new title starts a new event only once it has held this long, when the
+/// title changed less than this long before. Faster title-only changes (a spinner, a progress
+/// count) fold into the open event. See `docs/EVENTS.md#title-churn`.
+pub const TITLE_SETTLE_MS: Ms = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EngineConfig {
@@ -55,6 +59,8 @@ pub struct EngineStats {
     pub gaps: u64,
     pub clock_back: u64,
     pub dropped_locked: u64,
+    /// Title-only changes folded into the open event (title churn).
+    pub folded: u64,
 }
 
 /// One event to insert (no `row_id` yet) or update (`row_id` set), in creation order.
@@ -74,6 +80,11 @@ struct Open {
     row_id: Option<i64>,
     event: Event,
     dirty: bool,
+    /// A title seen since the last title change that differs from the event's own and hasn't
+    /// settled yet (title churn).
+    pending_title: Option<String>,
+    /// When the title last changed in this bucket (the event's start until it does).
+    title_changed_at: Ms,
 }
 
 impl Open {
@@ -102,10 +113,73 @@ impl Open {
 
 enum Decision {
     Start,
-    Back { end: Ms },
+    Back {
+        end: Ms,
+    },
     Gap,
     Extend(Ms),
     Change(Ms),
+    /// A title-only change while the title is still changing: the event extends and keeps its
+    /// title; the new one waits to settle.
+    Fold(Ms),
+    /// The waiting title held for `TITLE_SETTLE_MS`: the event ends where it began, and a new
+    /// one starts there.
+    Settle {
+        ts: Ms,
+        at: Ms,
+    },
+}
+
+/// The title of window and browser data, the only kinds whose title can churn.
+fn title_of(d: &EventData) -> Option<&str> {
+    match d {
+        EventData::Window { title, .. } | EventData::Browser { title, .. } => Some(title),
+        _ => None,
+    }
+}
+
+/// Whether `a` and `b` are the same window or tab (same app, document, URL and flags) and
+/// differ only by their title.
+fn only_title_differs(a: &EventData, b: &EventData) -> bool {
+    match (a, b) {
+        (
+            EventData::Window {
+                app_id,
+                title,
+                doc,
+                url,
+                domain,
+                edited,
+                untitled,
+            },
+            EventData::Window {
+                app_id: app_id2,
+                title: title2,
+                doc: doc2,
+                url: url2,
+                domain: domain2,
+                edited: edited2,
+                untitled: untitled2,
+            },
+        ) => {
+            title != title2
+                && app_id == app_id2
+                && doc == doc2
+                && url == url2
+                && domain == domain2
+                && edited == edited2
+                && untitled == untitled2
+        }
+        (
+            EventData::Browser { url, domain, title },
+            EventData::Browser {
+                url: url2,
+                domain: domain2,
+                title: title2,
+            },
+        ) => title != title2 && url == url2 && domain == domain2,
+        _ => false,
+    }
 }
 
 /// Open events per bucket, plus the host's lock and sleep state.
@@ -165,6 +239,8 @@ impl Engine {
                 data,
             },
             dirty: true,
+            pending_title: None,
+            title_changed_at: start,
         }
     }
 
@@ -198,6 +274,8 @@ impl Engine {
             let cut = head.event.start + MAX_EVENT_MS;
             let mut rest = self.new_open(bucket.clone(), cut, head.event.data.clone());
             rest.event.end = head.event.end;
+            rest.pending_title = head.pending_title.take();
+            rest.title_changed_at = head.title_changed_at.max(cut);
             head.event.end = cut;
             head.dirty = true;
             self.closed.push(head);
@@ -240,6 +318,26 @@ impl Engine {
                         Decision::Gap
                     } else if l.event.data == data {
                         Decision::Extend(ts)
+                    } else if only_title_differs(&l.event.data, &data) {
+                        let title = title_of(&data).unwrap_or_default();
+                        let since = ts - l.title_changed_at;
+                        match l.pending_title.as_deref() {
+                            // The waiting title again: it settles once it has held long enough.
+                            Some(p) if p == title => {
+                                if since >= TITLE_SETTLE_MS {
+                                    Decision::Settle {
+                                        ts,
+                                        at: l.title_changed_at.max(l.event.start),
+                                    }
+                                } else {
+                                    Decision::Extend(ts)
+                                }
+                            }
+                            // A change after a title that held: a real change, at once.
+                            None if since >= TITLE_SETTLE_MS => Decision::Change(ts),
+                            // Another change while the title is still changing.
+                            _ => Decision::Fold(ts),
+                        }
                     } else {
                         Decision::Change(ts)
                     }
@@ -259,9 +357,49 @@ impl Engine {
                     l.event.end = ts;
                     l.dirty = true;
                 }
+                if l.event.data == data && l.pending_title.take().is_some() {
+                    // Back to the event's own title before the other one settled.
+                    l.title_changed_at = ts;
+                }
                 self.stats.extended += 1;
                 self.cut_if_long(bucket);
                 Outcome::Extended
+            }
+            Decision::Fold(ts) => {
+                let l = self.open.get_mut(bucket).expect("decided on an open event");
+                if ts > l.event.end {
+                    l.event.end = ts;
+                    l.dirty = true;
+                }
+                l.pending_title = title_of(&data).map(str::to_string);
+                l.title_changed_at = ts;
+                self.stats.extended += 1;
+                self.stats.folded += 1;
+                self.cut_if_long(bucket);
+                Outcome::Extended
+            }
+            Decision::Settle { ts, at } => {
+                let mut l = self.open.remove(bucket).expect("decided on an open event");
+                if at <= l.event.start {
+                    // The event holds nothing before the new title (an hour's cut fell on the
+                    // change): it takes the new title rather than leave an empty event.
+                    l.event.data = data;
+                    l.event.end = l.event.end.max(ts);
+                    l.pending_title = None;
+                    l.dirty = true;
+                    self.open.insert(bucket.clone(), l);
+                    return Outcome::Changed;
+                }
+                if l.event.end != at {
+                    l.event.end = at;
+                    l.dirty = true;
+                }
+                self.close(l);
+                let mut o = self.new_open(bucket.clone(), at, data);
+                o.event.end = ts;
+                self.open.insert(bucket.clone(), o);
+                self.cut_if_long(bucket);
+                Outcome::Changed
             }
             Decision::Change(ts) => {
                 let mut l = self.open.remove(bucket).expect("decided on an open event");
@@ -774,6 +912,134 @@ mod tests {
         assert_eq!(sleep.len(), 10);
         assert!(sleep.iter().all(|(s, e, _)| e - s <= MAX_EVENT_MS));
         assert_eq!(sleep.iter().map(|(s, e, _)| e - s).sum::<Ms>(), 36_000_000);
+    }
+
+    fn win(title: &str, doc: Option<&str>) -> EventData {
+        EventData::Window {
+            app_id: "com.apple.terminal".into(),
+            title: title.into(),
+            doc: doc.map(Into::into),
+            url: None,
+            domain: None,
+            edited: false,
+            untitled: false,
+        }
+    }
+
+    fn titles(e: &Engine) -> Vec<(Ms, Ms, String)> {
+        events(e, BucketKind::Window)
+            .into_iter()
+            .map(|(s, end, d)| (s, end, title_of(&d).unwrap_or_default().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_title_that_keeps_changing_folds_into_one_event() {
+        let mut e = Engine::new(EngineConfig::default());
+        let b = bucket(BucketKind::Window);
+        // A title that held, then a spinner alternating every second for an hour (a glyph the
+        // normaliser doesn't know), then a title that holds again.
+        for s in 0..=10 {
+            e.heartbeat(&b, s * 1000, win("idle", None));
+        }
+        for s in 11..3_611 {
+            let t = if s % 2 == 0 { "◇ work" } else { "◆ work" };
+            e.heartbeat(&b, s * 1000, win(t, None));
+        }
+        for s in 3_611..=3_700 {
+            e.heartbeat(&b, s * 1000, win("done", None));
+        }
+        // The first change after a title that held splits at once; the hour of churn is one
+        // event (cut at the hour, as every event is); "done" starts where it first showed.
+        assert_eq!(
+            titles(&e),
+            vec![
+                (0, 11_000, "idle".into()),
+                (11_000, 3_611_000, "◆ work".into()),
+                (3_611_000, 3_700_000, "done".into()),
+            ]
+        );
+        assert!(e.stats.folded > 1_700, "{}", e.stats.folded);
+    }
+
+    #[test]
+    fn a_change_after_a_title_that_held_splits_at_once() {
+        let mut e = Engine::new(EngineConfig::default());
+        let b = bucket(BucketKind::Window);
+        for s in 0..=5 {
+            e.heartbeat(&b, s * 1000, win("#general | Slack", None));
+        }
+        e.heartbeat(&b, 6_000, win("#random | Slack", None));
+        e.heartbeat(&b, 7_000, win("#random | Slack", None));
+        assert_eq!(
+            titles(&e),
+            vec![
+                (0, 6_000, "#general | Slack".into()),
+                (6_000, 7_000, "#random | Slack".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn quick_changes_fold_and_the_title_that_holds_starts_when_it_appeared() {
+        let mut e = Engine::new(EngineConfig::default());
+        let b = bucket(BucketKind::Window);
+        for s in 0..=9 {
+            e.heartbeat(&b, s * 1000, win("A", None));
+        }
+        // A → B at 10 s (A held: a split), B → C at 12 s (B held 2 s: folded), C holds.
+        e.heartbeat(&b, 10_000, win("B", None));
+        e.heartbeat(&b, 11_000, win("B", None));
+        for s in 12..=20 {
+            e.heartbeat(&b, s * 1000, win("C", None));
+        }
+        assert_eq!(
+            titles(&e),
+            vec![
+                (0, 10_000, "A".into()),
+                (10_000, 12_000, "B".into()),
+                (12_000, 20_000, "C".into())
+            ]
+        );
+        // Back to the event's own title before the other settles: one event.
+        let mut e = Engine::new(EngineConfig::default());
+        for s in 0..=9 {
+            e.heartbeat(&b, s * 1000, win("A", None));
+        }
+        e.heartbeat(&b, 10_000, win("B", None)); // split: A held
+        e.heartbeat(&b, 11_000, win("C", None)); // folded into B
+        for s in 12..=30 {
+            e.heartbeat(&b, s * 1000, win("B", None));
+        }
+        assert_eq!(
+            titles(&e),
+            vec![(0, 10_000, "A".into()), (10_000, 30_000, "B".into())]
+        );
+    }
+
+    #[test]
+    fn another_document_or_page_always_splits_at_once() {
+        let mut e = Engine::new(EngineConfig::default());
+        let b = bucket(BucketKind::Window);
+        e.heartbeat(&b, 0, win("◇ a", Some("/x/a.txt")));
+        e.heartbeat(&b, 1_000, win("◆ a", Some("/x/a.txt"))); // folded (the title changed at 0)
+        e.heartbeat(&b, 2_000, win("◆ a", Some("/x/b.txt"))); // another document
+        e.heartbeat(&b, 3_000, win("◆ a", Some("/x/b.txt")));
+        let ev = events(&e, BucketKind::Window);
+        assert_eq!(ev.len(), 2);
+        assert_eq!((ev[1].0, ev[1].1), (2_000, 3_000));
+        // Tabs: the same URL folds its title; another URL splits.
+        let mut e = Engine::new(EngineConfig::default());
+        let t = bucket(BucketKind::Browser);
+        let tab = |url: &str, title: &str| EventData::Browser {
+            url: url.into(),
+            domain: Some("x.example".into()),
+            title: title.into(),
+        };
+        e.heartbeat(&t, 0, tab("https://x.example/1", "(1) chat"));
+        e.heartbeat(&t, 1_000, tab("https://x.example/1", "(2) chat"));
+        e.heartbeat(&t, 2_000, tab("https://x.example/2", "(2) chat"));
+        assert_eq!(events(&e, BucketKind::Browser).len(), 2);
     }
 
     #[test]

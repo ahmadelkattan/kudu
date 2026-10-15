@@ -6,6 +6,7 @@ use crate::paths::launch_agent_plist;
 use kudu_brand::ACTIVE;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// This build's label (the bundle id).
 pub const LABEL: &str = ACTIVE.launchd_label();
@@ -84,8 +85,14 @@ fn launchctl(args: &[&str]) -> std::io::Result<(bool, String)> {
     Ok((out.status.success(), text.trim().to_string()))
 }
 
-/// Writes the plist and (re)loads it: an older copy is booted out first.
-pub fn install(agent: &Agent) -> Result<PathBuf, String> {
+/// How long a reinstall waits for the running daemon to stop: it flushes first.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Writes the plist and (re)loads it. A running copy is stopped first, and the new one is
+/// loaded only once launchd has let go of the old job and the old daemon has released its store
+/// lock (`lock`): loading the label again while the old job is still being torn down fails with
+/// "5: Input/output error" (the reinstall of 15 Oct).
+pub fn install(agent: &Agent, lock: &Path) -> Result<PathBuf, String> {
     let path = plist_path(&agent.label).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -93,14 +100,49 @@ pub fn install(agent: &Agent) -> Result<PathBuf, String> {
     if let Some(dir) = agent.log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let _ = launchctl(&["bootout", &format!("{}/{}", domain(), agent.label)]);
+    stop(&agent.label, Some(lock), STOP_TIMEOUT)?;
     std::fs::write(&path, agent.plist()).map_err(|e| e.to_string())?;
-    let (ok, text) =
-        launchctl(&["bootstrap", &domain(), &path.to_string_lossy()]).map_err(|e| e.to_string())?;
-    if !ok {
-        return Err(format!("launchctl bootstrap failed: {text}"));
-    }
+    bootstrap(&path)?;
     Ok(path)
+}
+
+/// Stops the agent if launchd has it, then waits until launchd has unloaded it and, if `lock`
+/// is given, until the daemon has released that store lock (it holds it until it exits).
+/// Returns whether it was loaded.
+pub fn stop(label: &str, lock: Option<&Path>, timeout: Duration) -> Result<bool, String> {
+    let was_loaded = loaded(label);
+    if was_loaded {
+        let _ = launchctl(&["bootout", &format!("{}/{label}", domain())]);
+    }
+    let deadline = Instant::now() + timeout;
+    while loaded(label) {
+        if Instant::now() > deadline {
+            return Err(format!(
+                "launchd still has {label} {} s after it was asked to stop it",
+                timeout.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Some(lock) = lock {
+        loop {
+            match crate::lock::try_lock(lock) {
+                Ok(Some(_free)) => break,
+                Ok(None) if Instant::now() <= deadline => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                Ok(None) => {
+                    return Err(format!(
+                        "the daemon still holds {} {} s after launchd stopped it",
+                        lock.display(),
+                        timeout.as_secs()
+                    ))
+                }
+                Err(e) => return Err(format!("cannot check {}: {e}", lock.display())),
+            }
+        }
+    }
+    Ok(was_loaded)
 }
 
 /// Whether launchd has the agent loaded (running or not).
@@ -121,20 +163,29 @@ pub fn bootout(label: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Loads (and so starts) the agent described by the plist at `path`.
+/// Loads (and so starts) the agent described by the plist at `path`. launchd can refuse for a
+/// moment after the same label was unloaded ("5: Input/output error"), so a refusal is retried
+/// for a few seconds.
 pub fn bootstrap(path: &Path) -> Result<(), String> {
-    let (ok, text) =
-        launchctl(&["bootstrap", &domain(), &path.to_string_lossy()]).map_err(|e| e.to_string())?;
-    if !ok {
-        return Err(format!("launchctl bootstrap failed: {text}"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (ok, text) = launchctl(&["bootstrap", &domain(), &path.to_string_lossy()])
+            .map_err(|e| e.to_string())?;
+        if ok {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(format!("launchctl bootstrap failed: {text}"));
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
-    Ok(())
 }
 
-/// Stops the agent and removes its plist. The data stays (`wipe` removes it).
-pub fn uninstall(label: &str) -> Result<Option<PathBuf>, String> {
+/// Stops the agent, waits for it to let go of `lock` (its store lock), and removes its plist.
+/// The data stays (`wipe` removes it).
+pub fn uninstall(label: &str, lock: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let path = plist_path(label).map_err(|e| e.to_string())?;
-    let _ = launchctl(&["bootout", &format!("{}/{label}", domain())]);
+    stop(label, lock, STOP_TIMEOUT)?;
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         Ok(Some(path))

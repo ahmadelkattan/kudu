@@ -86,6 +86,10 @@ enum Command {
         #[arg(long, hide = true)]
         test_notifications: bool,
     },
+    /// Read the store's key as the daemon does, with no dialog allowed. `install` runs it to
+    /// check that the daemon will be able to read the key it just approved.
+    #[command(hide = true)]
+    CheckKey,
     /// Stop the daemon and remove the login item. Your data stays (`wipe` removes it).
     Uninstall {
         #[arg(long, hide = true, default_value = ACTIVE.launchd_label())]
@@ -246,6 +250,7 @@ fn run() -> CliResult<()> {
             log.clone(),
             *test_notifications,
         ),
+        Command::CheckKey => cmd_check_key(&cli),
         Command::Uninstall { label } => cmd_uninstall(&cli, label),
         Command::Probe { all, json, seconds } => cmd_probe(&cli, *all, *json, *seconds),
         Command::Ingest { persona, seed } => cmd_ingest(&cli, persona, *seed),
@@ -509,7 +514,7 @@ fn cmd_daemon(
 }
 
 /// The store options this run was given, to pass on to a daemon started from it.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn store_args(cli: &Cli) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(db) = &cli.db {
@@ -609,16 +614,7 @@ fn cmd_install(
     };
     let paths = store_paths(cli)?;
     paths.ensure_dir()?;
-    // Read or create the key now, in the foreground: if macOS needs your approval for this
-    // build to read it, it asks here, once, and the daemon (this same binary) then reads it
-    // without ever showing a dialog.
-    let keys = key_provider(cli);
-    let (_key, created) = kudu_core::key::load_or_create(keys.as_ref())?;
-    println!(
-        "key: {} in {}",
-        if created { "created" } else { "found" },
-        keys.describe()
-    );
+    approve_key_for_daemon(cli, &exe)?;
     let mut args = vec!["daemon".to_string()];
     if let Some(db) = &cli.db {
         args.push("--db".into());
@@ -644,7 +640,10 @@ fn cmd_install(
             None => paths::default_log()?,
         },
     };
-    let plist = launchd::install(&agent)?;
+    if launchd::loaded(label) {
+        println!("stopping the daemon that is running (it flushes first)");
+    }
+    let plist = launchd::install(&agent, &paths.lock)?;
     println!("login item: {} (label {label})", plist.display());
     // Wait for the socket.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -652,6 +651,7 @@ fn cmd_install(
         if let Some(mut c) = kudu_daemon::client::Client::connect(&paths)? {
             let st: StatusReport = serde_json::from_value(call(&mut c, Request::Status)?)?;
             print_daemon_status(&st);
+            print_install_verdict(&st);
             if migrated.is_some() {
                 println!(
                     "\nAccessibility must now be granted to {name}: System Preferences → Security \
@@ -753,6 +753,7 @@ fn cmd_install(
         if let Some(mut c) = kudu_daemon::client::Client::connect(&paths)? {
             let st: StatusReport = serde_json::from_value(call(&mut c, Request::Status)?)?;
             print_daemon_status(&st);
+            print_install_verdict(&st);
             return Ok(());
         }
         if std::time::Instant::now() > deadline {
@@ -777,9 +778,99 @@ fn cmd_install(
     Err("there is no login item on this OS".into())
 }
 
+/// How many times `install` asks macOS to let the daemon read the key before giving up.
 #[cfg(target_os = "macos")]
-fn cmd_uninstall(_cli: &Cli, label: &str) -> CliResult<()> {
-    match kudu_daemon::launchd::uninstall(label)? {
+const KEY_APPROVALS: usize = 3;
+
+/// Reads (or creates) the key in the foreground, where macOS may ask you to approve this build,
+/// then checks that the installed binary can read it **with no dialog**, as the daemon will.
+///
+/// macOS keys the approval to the build's code hash (the item's partition list: `cdhash:…`
+/// for code signed without an Apple Team ID). "Always Allow" adds it there; "Allow" lets only
+/// the process that asked read the key, once. So a foreground read can succeed while the daemon
+/// then can't ("The user name or passphrase you entered is not correct"), which is what the
+/// reinstall of 15 Oct did. The check catches that before the running daemon is replaced.
+#[cfg(target_os = "macos")]
+fn approve_key_for_daemon(cli: &Cli, exe: &std::path::Path) -> CliResult<()> {
+    let keys = key_provider(cli);
+    for attempt in 1..=KEY_APPROVALS {
+        let (_key, created) = kudu_core::key::load_or_create(keys.as_ref())?;
+        if attempt == 1 {
+            println!(
+                "key: {} in {}",
+                if created { "created" } else { "found" },
+                keys.describe()
+            );
+        }
+        let mut check = std::process::Command::new(exe);
+        check.args(store_args(cli)).arg("check-key");
+        let out = check.output()?;
+        if out.status.success() {
+            println!("key: the daemon can read it without asking");
+            return Ok(());
+        }
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        println!(
+            "key: macOS let this command read the key, but not the daemon ({why}).\n  In the \
+             Keychain dialog, enter your password and choose \"Always Allow\", not \"Allow\": \
+             only \"Always Allow\" covers the daemon."
+        );
+        if attempt < KEY_APPROVALS {
+            println!("  Asking again ({} of {KEY_APPROVALS}).", attempt + 1);
+        }
+    }
+    Err(format!(
+        "the daemon could not read the key after {KEY_APPROVALS} approvals. Nothing was changed: \
+         the daemon that was running still is. Run the install again and choose \"Always \
+         Allow\" in the Keychain dialog."
+    )
+    .into())
+}
+
+/// The last lines of `install`: whether recording works, and what to do if it doesn't.
+#[cfg(any(windows, target_os = "macos"))]
+fn print_install_verdict(st: &StatusReport) {
+    println!();
+    match (&st.store_error, &st.paused) {
+        (Some(e), _) => println!(
+            "RECORDING: NO. The daemon could not open the store: {e}\n  Run the install again; \
+             if macOS asks about the Keychain, choose \"Always Allow\"."
+        ),
+        (None, Some(_)) => println!("RECORDING: paused (`{BIN} resume` to start again)."),
+        (None, None) => println!("RECORDING: YES. The daemon opened the store and is recording."),
+    }
+    match st.accessibility {
+        Some(true) => {
+            println!("ACCESSIBILITY: granted (window titles and documents are recorded).")
+        }
+        Some(false) => println!(
+            "ACCESSIBILITY: NOT granted, so window titles and documents are not recorded (apps, \
+             idle, lock and sleep are).\n  System Preferences → Security & Privacy → Privacy → \
+             Accessibility, click the lock, then tick \"{name}\". If \"{name}\" is already \
+             ticked, untick it and tick it again: macOS can keep a tick for an older build. \
+             `{BIN} status` shows the grant within 30 seconds; no reinstall is needed.",
+            name = ACTIVE.display_name
+        ),
+        None => {}
+    }
+}
+
+/// Reads the key with no dialog allowed, as the daemon does; exits 1 with the reason if it
+/// can't.
+fn cmd_check_key(cli: &Cli) -> CliResult<()> {
+    #[cfg(target_os = "macos")]
+    kudu_daemon::run::keychain_without_ui();
+    let keys = key_provider(cli);
+    match keys.load()? {
+        Some(_) => Ok(()),
+        None => Err(format!("there is no key in {}", keys.describe()).into()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn cmd_uninstall(cli: &Cli, label: &str) -> CliResult<()> {
+    let lock = store_paths(cli)?.lock;
+    match kudu_daemon::launchd::uninstall(label, Some(&lock))? {
         Some(p) => println!("stopped the daemon and removed {}", p.display()),
         None => println!("no login item {label} was installed"),
     }

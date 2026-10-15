@@ -150,7 +150,9 @@ Claude desktop app counted as no focus at all, because its windows have no docum
 
 Known limits: a meeting app with a steady title (Zoom's "Zoom Meeting") counts as focus; the
 calendar's meeting load (I6) is the place to take meetings out. A title that changes by itself
-(a timer, a progress count) splits its window into many short subjects.
+(a spinner, an unread counter, a percentage) is normalised and folded before it is stored
+(EVENTS.md, "Title churn"), so it no longer splits its window into many short subjects; a
+clock in a title (`12:04:31`) still would.
 
 ### Rhythm
 

@@ -559,6 +559,85 @@ MUTATIONS = [
         [("    let latest = local(tz, now - DAY_ENDS_AT_HOUR * HOUR_MS).date;", "    let latest = local(tz, now).date;")],
         ["-p", "kudu-cli", "--bin", brand("BIN"), "tests::last_day"],
     ),
+    # I4, Part 0: title churn.
+    (
+        "title: spinner glyphs kept",
+        "crates/core/src/privacy/title.rs",
+        [("&& (is_glyph_word(w) || is_percentage(w)))", "&& (false || is_percentage(w)))")],
+        ["-p", "kudu-core", "--lib", "privacy::title"],
+    ),
+    (
+        "title: unread counters kept",
+        "crates/core/src/privacy/title.rs",
+        [("                || (first && is_counter(w))", "                || (first && false)")],
+        ["-p", "kudu-core", "--lib", "privacy::title"],
+    ),
+    (
+        "title: percentages kept",
+        "crates/core/src/privacy/title.rs",
+        [("&& (is_glyph_word(w) || is_percentage(w)))", "&& (is_glyph_word(w) || false))")],
+        ["-p", "kudu-core", "--lib", "privacy::title"],
+    ),
+    (
+        "title: a counter at the end is stripped too (merges report (1) and report (2))",
+        "crates/core/src/privacy/title.rs",
+        [("                || (first && is_counter(w))", "                || ((first || last) && is_counter(w))")],
+        ["-p", "kudu-core", "--lib", "privacy::title"],
+    ),
+    (
+        "title: glyph words stripped anywhere, not only at a part's ends",
+        "crates/core/src/privacy/title.rs",
+        [("            if ((first || last) && (is_glyph_word(w)", "            if ((true) && (is_glyph_word(w)")],
+        ["-p", "kudu-core", "--lib", "privacy::title"],
+    ),
+    (
+        "title: the core doesn't normalise window titles",
+        "crates/core/src/privacy/mod.rs",
+        [("title: redact(&normalize_title(&w.title)).into_owned(),", "title: redact(&w.title).into_owned(),")],
+        ["-p", "kudu-core", "--test", "churn"],
+    ),
+    (
+        "fold: title churn never folds",
+        "crates/core/src/heartbeat.rs",
+        [("                            _ => Decision::Fold(ts),", "                            _ => Decision::Change(ts),")],
+        ["-p", "kudu-core", "--test", "churn"],
+    ),
+    (
+        "fold: a change of document folds too",
+        "crates/core/src/heartbeat.rs",
+        [("                && doc == doc2\n", "\n")],
+        ["-p", "kudu-core", "--lib", "heartbeat::"],
+    ),
+    (
+        "fold: a settled title starts late (when it settled, not when it appeared)",
+        "crates/core/src/heartbeat.rs",
+        [("                                        at: l.title_changed_at.max(l.event.start),", "                                        at: ts,")],
+        ["-p", "kudu-core", "--lib", "heartbeat::"],
+    ),
+    (
+        "fold: a waiting title never settles",
+        "crates/core/src/heartbeat.rs",
+        [("                                if since >= TITLE_SETTLE_MS {", "                                if false {")],
+        ["-p", "kudu-core", "--lib", "heartbeat::"],
+    ),
+    # I4, Part 0: the reinstall.
+    (
+        "install: the running daemon isn't waited for (the 15 Oct I/O error)",
+        "crates/daemon/src/launchd.rs",
+        [
+            ("    stop(&agent.label, Some(lock), STOP_TIMEOUT)?;\n    std::fs::write", "    let _ = (lock, launchctl(&[\"bootout\", &format!(\"{}/{}\", domain(), agent.label)]));\n    std::fs::write"),
+            ("        if Instant::now() > deadline {\n            return Err(format!(\"launchctl bootstrap failed: {text}\"));", "        if true {\n            return Err(format!(\"launchctl bootstrap failed: {text}\"));"),
+        ],
+        ["-p", "kudu-cli", "--test", "install", "--", "--ignored"],
+        "macos",
+    ),
+    (
+        "install: the key isn't checked as the daemon reads it",
+        "crates/cli/src/main.rs",
+        [("    approve_key_for_daemon(cli, &exe)?;\n", "    let _ = approve_key_for_daemon;\n")],
+        ["-p", "kudu-cli", "--test", "install", "--", "--ignored"],
+        "macos",
+    ),
 ]
 
 

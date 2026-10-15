@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 use kudu_capture::*;
+#[allow(unused_imports)]
 pub use kudu_testkit::*;
 
 pub const HOST: &str = "test-host";

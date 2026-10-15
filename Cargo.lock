@@ -510,6 +510,7 @@ dependencies = [
  "kudu-core",
  "kudu-daemon",
  "kudu-fixtures",
+ "libc",
  "serde_json",
  "tempfile",
 ]

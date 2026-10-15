@@ -54,6 +54,15 @@ mod tests {
             "a second holder is refused"
         );
         drop(a);
-        assert!(try_lock(&p).unwrap().is_some(), "free again once dropped");
+        // Another test forking a process at that moment can hold a copy of the descriptor
+        // until the child execs (it is close-on-exec), so allow a moment.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while try_lock(&p).unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "free again once dropped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

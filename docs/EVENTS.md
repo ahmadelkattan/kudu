@@ -67,11 +67,56 @@ For a heartbeat `(B, ts, D)` after the privacy rules have turned the observation
 | late duplicate | `L.end - J <= ts < L.end` | treated as `ts = L.end` |
 | gap | `ts > L.end + P` | close `L` as it is; open `[ts, ts]` with `D` |
 | same data | `D == L.data` | extend: `L.end = ts` |
-| changed data | `D != L.data` | `L.end = ts`, close `L`; open `[ts, ts]` with `D` |
+| changed data | `D != L.data` | `L.end = ts`, close `L`; open `[ts, ts]` with `D` (a title-only change may fold instead: [Title churn](#title-churn-i4)) |
 
 So: identical data within the pulse window extends the event; changed data closes the previous
 event at the moment of the change and starts a new one; a gap longer than the pulse closes the
-event at its last heartbeat, never across the gap.
+event at its last heartbeat, never across the gap. The one exception is a title that keeps
+changing by itself, below.
+
+### Title churn (I4)
+
+Some titles change while the window stays the same: Claude Code draws a spinner in Terminal's
+title that changes every second (`repo — ◐ task — …`, `◑`), chat apps count unread messages
+(`(3) Slack | …`), copies show a percentage. On 15 Oct that wrote about 850 events an hour. Two
+rules take it out, both conservative: **a change of app, document, URL or flag always splits at
+once**, and so does a title change after a title that held.
+
+**1. Normalisation** (`crates/core/src/privacy/title.rs`), applied to window and browser titles
+before redaction. A title is read as words between separators (`—`, `–`, `-`, `|`, `·`, `•`,
+`◂`, `▸`, `»`, `›`: Terminal joins its folder, task, job and size with `—` and `◂`). It removes:
+
+| what | where | example |
+|---|---|---|
+| a word made only of spinner or progress glyphs: Braille dots (U+2800–28FF), circles `◐◑◒◓◔◕○●◌◜◝◞◟◠◡◴◵◶◷`, `◢◣◤◥`, Claude Code's stars `✢✣✤✥✳✶✷✸✹✺✻✼✽`, hourglasses `⌛⏳⧖⧗`, bars `▁…█ ▉…▏ ░▒▓ ▖…▟ ▰▱`; and a `·` or `•` that opens the title | first or last word of a part | `repo — ◐ task — claude` → `repo — task — claude`; `✳ Claude Code` → `Claude Code` |
+| an unread counter: `(3)`, `(12+)`, `[3]` | first word of a part only | `(3) Slack \| #general` → `Slack \| #general` |
+| a bare percentage: `45%`, `7.5%`, `(45%)`, `[100%]` | first or last word of a part | `Copying — 45%` → `Copying` |
+
+A separator left at either end, or next to another, goes too. What stays: a glyph inside a
+word (`●file.rs`) or between two words (`a ● b`); a counter at the end, which is how copies
+are named (`report (1).xlsx` and `report (2).xlsx` stay two files); a percentage inside a
+part (`Growth 45% plan`). Known cost: a page that really starts with a number in brackets
+(`(30) Seconds to Mars`) loses it, the same way every time it's seen. Gmail's `Inbox (3)` keeps
+its counter (it ends a part); it changes when mail arrives, minutes apart, not every second.
+VS Code's `●` for an unsaved file is read by the watcher (the edited flag) before the core sees
+the title.
+
+**2. Folding** (`crates/core/src/heartbeat.rs`, `TITLE_SETTLE_MS` = 5 s), for what the list
+doesn't know. It applies only when the new data differs from the open event's **by the title
+alone** (window: same app, document, URL, domain, edited and untitled; tab: same URL):
+
+| case | condition | result |
+|---|---|---|
+| a change after a title that held | the title last changed at least 5 s ago | split at once, as any change |
+| a change while the title is still changing | the title last changed under 5 s ago | the event extends and keeps its title; the new title waits |
+| the waiting title holds | seen again 5 s or more after it appeared | the event ends where the new title appeared; a new event starts there with it |
+| back to the event's own title | before the other settled | the event extends; nothing waits |
+
+So a spinner the list doesn't know becomes one event with its first frame's title, and when
+the title settles the new title's event starts at the instant it first showed, not 5 s late.
+A title that held under 5 s between two others (clicking through channels) is folded into the
+one before. The fold never crosses a gap, a lock, a pause or a clock jump: those close the
+event as before.
 
 ### How the macOS watcher stamps afk heartbeats (I2)
 
@@ -174,7 +219,8 @@ like any app: add new ones to the list.
 
 ### Redaction
 
-Applied to window titles, browser titles, document paths and normalised URLs:
+Applied to window titles and browser titles (after [title normalisation](#title-churn-i4)),
+document paths and normalised URLs:
 
 - **Email addresses** become `[email]`. An email is a local part of `A-Z a-z 0-9 . _ % + -`, an
   `@`, and a domain of `A-Z a-z 0-9 . -` labels whose last label is at least two letters.

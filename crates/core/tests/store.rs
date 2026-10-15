@@ -491,7 +491,9 @@ fn the_wal_stays_small_after_checkpoints() {
     for s in 0..4_000i64 {
         let ts = T0 + 2_000_000 + s * 1000;
         let title = format!("bulk {s} {long}");
-        feed(&mut rec, [window_hb(ts, "bulk", &title, None, false)]);
+        // Two apps in turn, so every heartbeat is a new event (a title alone would fold).
+        let app = if s % 2 == 0 { "bulk-a" } else { "bulk-b" };
+        feed(&mut rec, [window_hb(ts, app, &title, None, false)]);
     }
     rec.flush().unwrap();
     let grown = size(&wal);

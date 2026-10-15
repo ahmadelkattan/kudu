@@ -121,12 +121,23 @@ build needs Accessibility granted again after each rebuild. Set `KUDU_SIGN=ident
 choose.
 
 **The Keychain after a rebuild.** macOS ties a Keychain item to the exact build that may read it
-(for code signed without an Apple Team ID, by its hash), so every rebuild must be approved once.
-`kudu install` (run by the script) reads the key in the foreground, where macOS can ask you
-(enter your password, **Always Allow**), then restarts the daemon, which reads it without a
-dialog. The daemon itself never shows one: if it can't read the key, it records nothing,
-`kudu status` says why, and running `scripts/install-macos.sh` (or the bundle's
-`kudu install`) again fixes it.
+(for code signed without an Apple Team ID, by its hash: the item's partition list holds one
+`cdhash:` per approved build), so every rebuild must be approved once. `kudu install` (run by
+the script) reads the key in the foreground, where macOS can ask you (enter your password,
+**Always Allow**). "Allow" alone lets only that one command read it, not the daemon, so the
+install then checks, with the installed binary and no dialog allowed, that the daemon will be
+able to read it, and asks again if not. Only then does it stop the running daemon (which
+flushes), wait for it to exit, and start the new one. It ends by saying plainly whether
+recording works and whether Accessibility is granted. The daemon itself never shows a dialog:
+if it can't read the key, it records nothing, `kudu status` says why, and running
+`scripts/install-macos.sh` (or the bundle's `kudu install`) again fixes it.
+
+Reinstalling over a running daemon is tested (it loads a LaunchAgent under a test label on a
+scratch store, three times in a row, and removes it):
+
+```sh
+cargo test -p kudu-cli --test install -- --ignored
+```
 
 ## On Windows (Windows 10 or 11, x64)
 

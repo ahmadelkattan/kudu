@@ -60,7 +60,7 @@ mod signals {
 /// Never lets the Keychain show a dialog from the daemon: a key it may not read is an error
 /// (`status` explains it), not a prompt waiting for someone who isn't there.
 #[cfg(target_os = "macos")]
-fn keychain_without_ui() {
+pub fn keychain_without_ui() {
     #[link(name = "Security", kind = "framework")]
     extern "C" {
         fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
@@ -161,8 +161,10 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         ));
     }
     let (tx, rx) = service::channel();
+    // Bound now, so a bad socket path stops the daemon before anything starts; answered only
+    // once the watcher has reported its first state, so the first `status` (the one `install`
+    // prints) never shows the watcher's defaults (Accessibility "not granted").
     let listener = server::bind(&paths).map_err(|e| e.to_string())?;
-    let server = server::serve(listener, &paths, tx.clone());
 
     #[cfg(target_os = "macos")]
     {
@@ -205,6 +207,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         watcher
             .start(Arc::new(ChannelSink(Mutex::new(tx.clone()))))
             .map_err(|e| e.to_string())?;
+        let server = server::serve(listener, &paths, tx.clone());
         log(format!(
             "{} on {host}; store {}; socket {}; accessibility {}",
             if has_store {
@@ -223,6 +226,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
         objc2_core_foundation::CFRunLoop::run();
         let _ = watcher.stop();
         quit(&tx, handle);
+        server.shutdown();
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -232,6 +236,7 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
             if has_store { "open" } else { "not open" }
         ));
         let handle = service.spawn(rx);
+        let server = server::serve(listener, &paths, tx.clone());
         let tick_tx = tx.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -245,9 +250,9 @@ pub fn run(opts: DaemonOptions) -> Result<(), String> {
             log(format!("signal {sig}: flushing and stopping"));
         }
         quit(&tx, handle);
+        server.shutdown();
     }
 
-    server.shutdown();
     log("stopped");
     Ok(())
 }
