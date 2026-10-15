@@ -61,6 +61,19 @@ Mac after 30 Oct. Ahmad uses Chrome for work until then.
 - The persona weeks still match their keys.
 - Mutations cover the rules.
 
+**Also in Part 0: the reinstall bug.** `scripts/install-macos.sh` fails when Kudu Dev is already running
+(`launchctl bootstrap failed: 5: Input/output error`). It should stop the running agent cleanly first: boot
+it out, wait for its lock, then bootstrap. Add a test that installs twice in a row.
+
+On the same reinstall (16 Oct), the script said "key: found", but the new daemon then couldn't read the key
+("The user name or passphrase you entered is not correct"), and Accessibility showed NOT granted although
+the build was signed with the stable "solo dev" identity.
+- The install must read the key in the foreground **with the installed app's own binary**, so the
+  Keychain approval covers the daemon.
+- It must end by saying plainly whether recording works, and what to do if Accessibility needs
+  re-ticking.
+- Find out why the Accessibility grant didn't carry over, and write it down.
+
 ## Part A: the extension
 **Decisions already made (don't reopen them):**
 1. **Manifest V3, one codebase** for Chrome, Edge, Brave and Arc, in `extension/`. TypeScript or plain JS,

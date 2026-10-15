@@ -1,9 +1,32 @@
 # Kudu (codename solo): build plan, v1 to closed alpha
 
 ## Status
-- **Next: I4, the browser extension** (`claude/KUDU_BUILD_I4_BROWSER_EXTENSION_PROMPT.md`): Chrome,
-  Edge, Brave and Arc. Safari moves to I4b on the new Mac (it needs Xcode and an Apple Developer ID, and
-  Xcode won't install on the old Mac). Ahmad uses Chrome for work until then.
+- **I4 is done (16 Oct, on `main` on the Mac, not pushed).**
+  - **Checks:** 222 tests pass and 101/101 mutations are caught; all six real-browser tests pass.
+  - **Title churn:** 2,700 spinner, counter and percentage changes fold into 6 events. Ahmad's real Terminal
+    titles go from 4,031 to 55.
+  - **The reinstall** now waits for the old daemon, and the install checks the key the way the daemon reads
+    it. "Allow" instead of "Always Allow" was the cause of the key failure. The "NOT granted" was a status
+    printed too early.
+  - **The extension** (`tabs` and `nativeMessaging` only): tab switches land in 48–108 ms; private windows
+    and banking pages never land; URLs lose their query, fragment and credentials; it's quiet when the
+    daemon is off. There's a 63-tool registry and `kudu tools`.
+  - **Daemon budget:** 0.055% of one core, 9.2 MB, 0.87 wakeups a second.
+  - **Budget miss:** Chrome went from 1.07% to 1.32% of one core, because each message started the full
+    `kudu` binary. **Decision (16 Oct):** a small dedicated host binary plus debouncing, with no held
+    connection. That's in I4w.
+  - The Windows code isn't compiled yet; that's in I4w.
+- **Now on the Mac, in parallel with I4w: I5** (`claude/KUDU_BUILD_I5_CONTEXTS_MODEL_PROMPT.md`). It
+  builds the context rules and suggester, activity types, the llama.cpp sidecar, `kudu label` and
+  `kudu eval`. Ahmad labels 3 days with it afterwards.
+- **Next: I4w on the Windows laptop** (`claude/KUDU_BUILD_I4W_WINDOWS_EXTENSION_PROMPT.md`): compile
+  Windows; the light host and debounce; Edge and Chrome registration and live tests; a clean flush at
+  shutdown; Office's budget share.
+- Safari is I4b on the new Mac (it needs Xcode and an Apple Developer ID).
+- **Browser data until 30 Oct comes from the Windows laptop's Edge (after I4w).** Chrome 150 was the last
+  version for macOS 12, and current Chrome won't install on the old Mac (found 16 Oct). The old Mac stays on
+  Safari ("page hidden") until the new Mac. **Firefox does run there**, so I4f (after I4w) brings the
+  extension to Firefox and Ahmad's own days get web pages before 30 Oct.
 - **I2b is done (16 Oct): `win/i3b` is merged into `main` on the Mac**, not pushed yet. Commits: the CI
   patch `bbd671f`, the merge `eb5be6d`, the fixes `14f59e5`.
   - **Checks:** 183 tests pass and 75/75 mutations are caught. Budget: 0.040% of one core, 9.1 MB, 0.90
@@ -237,15 +260,16 @@ shared code.
 | — | **Ahmad's first real day** (after R1) | `kudu install`, grant Accessibility to **Kudu Dev**, work normally, lock and sleep once, paste the day's budget and metrics into `docs/dogfood.md`; then the e2e tests that need the grant | the next Mac session starts by replaying this day to check the pulse and jitter assumptions |
 | ✅ I3 | **Windows capture** (done 15 Oct on `win/i3`; UI tests 1–5 left for I3b; `claude/KUDU_BUILD_I3_WINDOWS_CAPTURE_PROMPT.md`; the remote Windows laptop through Remote Control; pushes to `win/i3`) | the same watchers through window-event hooks, UI Automation, last-input time and session lock; Office's saved flag through COM where available; browsers fail closed the same way; a named pipe and the key in Credential Manager, both named by `crates/brand`; a dev installer built by CI; the probe and planted scripts in PowerShell | the same done-when on the Windows laptop, inside the same budget |
 | ✅ I3b | **Windows UI tests and a real budget hour** (done 16 Oct on `win/i3b`, `docs/sessions/session_I3b_windows_ui.md`) (`claude/KUDU_BUILD_I3B_WINDOWS_UI_PROMPT.md`; screen saver off) | rerun tests 1–5 with the screen awake; the 60-minute budget with the workload; test 10 under load; Kudu Dev left installed for Ahmad's father's normal use | tests 1–5 pass; budget inside targets under load; `kudu status` healthy at the end |
-| I4 | **Browser extension** (`claude/KUDU_BUILD_I4_BROWSER_EXTENSION_PROMPT.md`; Mac; Chrome, Edge, Brave, Arc) | Part 0: title churn (spinners, unread counters) normalised in the core. A Manifest V3 extension → native-messaging host → the daemon: active tab's URL, title, domain and private flag, event-driven; private windows and excluded domains dropped inside the extension and again in the core; the join replaces "page hidden"; host manifests written by `kudu install` (Mac live, Windows unit-tested); the **tool registry** and `kudu tools` | tab events land in under 2 s; private and excluded pages never land, raw bytes included; the extension is quiet when the daemon is off; budget holds |
-| I4w | **The extension on Windows** (the Windows laptop; short) | the native host registered for Edge and Chrome; I4's live tests in PowerShell | the same done-when on Windows |
+| ✅ I4 | **Browser extension** (done 16 Oct, `docs/sessions/session_I4_browser_extension.md`; `claude/KUDU_BUILD_I4_BROWSER_EXTENSION_PROMPT.md`; Mac; Chrome, Edge, Brave, Arc) | Part 0: title churn (spinners, unread counters) normalised in the core. A Manifest V3 extension → native-messaging host → the daemon: active tab's URL, title, domain and private flag, event-driven; private windows and excluded domains dropped inside the extension and again in the core; the join replaces "page hidden"; host manifests written by `kudu install` (Mac live, Windows unit-tested); the **tool registry** and `kudu tools` | tab events land in under 2 s; private and excluded pages never land, raw bytes included; the extension is quiet when the daemon is off; budget holds |
+| I4w | **The extension on Windows** (`claude/KUDU_BUILD_I4W_WINDOWS_EXTENSION_PROMPT.md`; the Windows laptop) | compile and test I4's Windows code; a small `kudu-host` binary and debouncing (fixes I4's browser-CPU miss); host registration for Edge and Chrome; I4's live tests in PowerShell; a clean flush at Windows shutdown; Office's budget share | the browser overhead within noise; the same done-when on Windows; no loss at a restart |
+| I4f | **Firefox** (`claude/KUDU_BUILD_I4F_FIREFOX_PROMPT.md`; the Mac, after I4w is merged) | a Firefox manifest from the same code (event page, gecko id), the Mozilla native-messaging host on Mac and Windows, unlisted signing through Mozilla (keys from the environment), I4's live tests in Firefox | the same done-when in Firefox; Ahmad's own Firefox reports tabs |
 | I4b | **Safari** (the new Mac, after 30 Oct and the Apple Developer enrolment) | a Safari Web Extension in an app wrapper built with Xcode, sharing I4's code | the same done-when in Safari; Ahmad switches back to Safari |
 
 ## Phase B — Understanding and the product
 
 | | session | builds | done when |
 |---|---|---|---|
-| I5 | **Contexts and the local model** (**max**: this decides the product's accuracy) | context detection (document paths, repo folders, domains, Drive and Docs titles, apps), proposed and confirmed by the user; rules and a cache first; a llama.cpp sidecar with a 0.8B model for unseen titles only, batched on power and idle, unloaded after; an **activity type** (coding, writing, analysis, design, communication, research, planning) next to each context; a "label my day" tool for both; the eval | context accuracy on Ahmad's 3 labelled days and on the fixtures recorded as the baseline (the target is set from it); model memory released after every job; no AI work on battery below the threshold |
+| I5 | **Contexts and the local model** (**max**: this decides the product's accuracy; `claude/KUDU_BUILD_I5_CONTEXTS_MODEL_PROMPT.md`; the Mac, in parallel with I4w) | context detection (document paths, repo folders, domains, Drive and Docs titles, apps), proposed and confirmed by the user; rules and a cache first; a llama.cpp sidecar with a 0.8B model for unseen titles only, batched on power and idle, unloaded after; an **activity type** (coding, writing, analysis, design, communication, research, planning) next to each context; a "label my day" tool for both; the eval | context accuracy on Ahmad's 3 labelled days and on the fixtures recorded as the baseline (the target is set from it); model memory released after every job; no AI work on battery below the threshold |
 | I5b | **Apple's built-in model** (new Mac, after 30 Oct; small) | a provider using Foundation Models on macOS 26+, falling back to llama.cpp elsewhere; the macOS 27 permission wording; `SMAppService` login item on macOS 13+ | the same eval, no worse; no model download on supported Macs |
 | I6 | **Dashboard and rhythm** | a menu-bar/tray popover and the Tauri dashboard: today and week by context, focus heatmap, switches per hour, longest focus block, after-hours time, meeting load from a calendar's private iCal link (no OAuth); the in-app resource meter; the **Your stack** page and **tool cards**; the designs from the design track | every number traces to events; closing the dashboard returns memory to the daemon's budget |
 | I7 | **Open loops and "where was I"** | unsaved and untitled documents, documents reopened but left, long-open tabs, abandoned AI chats; a resume card per context and per tool with "reopen" (files and URLs); **work threads**: one piece of work linked across tools, and where it stopped | planted loops caught on both OSes; Ahmad rates a real week's loops and the precision is recorded |
