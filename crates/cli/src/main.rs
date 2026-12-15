@@ -305,7 +305,7 @@ enum ContextsAction {
     /// Proposed contexts, most time first, with their evidence.
     Suggest {
         /// How many days back to look.
-        #[arg(long, default_value_t = 14)]
+        #[arg(long, default_value_t = contexts_cmd::SUGGEST_DAYS)]
         days: i64,
         #[arg(long)]
         json: bool,
@@ -313,6 +313,9 @@ enum ContextsAction {
     /// Confirm a suggestion by its id: a context with its evidence as rules.
     Confirm {
         id: String,
+        /// The days `suggest` looked at, if not the default.
+        #[arg(long, default_value_t = contexts_cmd::SUGGEST_DAYS)]
+        days: i64,
         #[arg(long)]
         name: Option<String>,
         /// job, side_project, course, client, or none.
@@ -339,6 +342,9 @@ enum ContextsAction {
     /// Reject a suggestion (by id) so it isn't proposed again, or remove a context (by name).
     Reject {
         what: String,
+        /// The days `suggest` looked at, if not the default.
+        #[arg(long, default_value_t = contexts_cmd::SUGGEST_DAYS)]
+        days: i64,
     },
     /// The rules: list them, or `add` and `remove` one.
     Rules {
@@ -480,14 +486,24 @@ fn run() -> CliResult<()> {
             }
             Some(ContextsAction::Confirm {
                 id,
+                days,
                 name,
                 mode,
                 into,
-            }) => contexts_cmd::cmd_confirm(&cli, id, name.clone(), mode.clone(), into.clone()),
+            }) => contexts_cmd::cmd_confirm(
+                &cli,
+                id,
+                (*days).max(1),
+                name.clone(),
+                mode.clone(),
+                into.clone(),
+            ),
             Some(ContextsAction::Rename { from, to }) => contexts_cmd::cmd_rename(&cli, from, to),
             Some(ContextsAction::Mode { name, mode }) => contexts_cmd::cmd_mode(&cli, name, mode),
             Some(ContextsAction::Merge { from, into }) => contexts_cmd::cmd_merge(&cli, from, into),
-            Some(ContextsAction::Reject { what }) => contexts_cmd::cmd_reject(&cli, what),
+            Some(ContextsAction::Reject { what, days }) => {
+                contexts_cmd::cmd_reject(&cli, what, (*days).max(1))
+            }
             Some(ContextsAction::Rules { action, json }) => match action {
                 None => contexts_cmd::cmd_rules(&cli, *json),
                 Some(RulesAction::Add {

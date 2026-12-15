@@ -8,14 +8,12 @@
 use kudu_classify::model::{self, Sidecar};
 use kudu_classify::persona;
 use kudu_fixtures::PersonaId;
-use std::path::PathBuf;
 
 #[test]
 #[ignore = "needs the model sidecar and the model file"]
 fn persona_weeks_with_the_model() {
     let bin = model::sidecar_path().expect("the sidecar (see this file's doc)");
     let file = model::model_path(&model::MODEL).expect("the model file (see this file's doc)");
-    let file = PathBuf::from(file);
     for p in PersonaId::ALL {
         let dir = tempfile::tempdir().unwrap();
         let mut run = persona::record(p, &dir.path().join("p.db")).unwrap();

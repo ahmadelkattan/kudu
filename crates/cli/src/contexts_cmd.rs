@@ -21,7 +21,7 @@ use kudu_daemon::contexts::{answers_value, ContextsRequest, ContextsState, NewRu
 use std::collections::HashSet;
 
 /// How far back `contexts suggest` looks.
-const SUGGEST_DAYS: i64 = 14;
+pub const SUGGEST_DAYS: i64 = 14;
 
 // -------------------------------------------------------------------------------------------
 // Reaching the store.
@@ -180,7 +180,7 @@ pub fn run_model(
     let mut asked = 0usize;
     let mut keep_going = || {
         asked += 1;
-        if asked % 10 != 0 {
+        if !asked.is_multiple_of(10) {
             return true;
         }
         if power::may_run(opts.trigger, power::current(), power::BATTERY_MIN_PERCENT).is_err() {
@@ -239,7 +239,7 @@ fn print_job(report: &job::JobReport) {
         report.answered,
         s.wall_ms as f64 / 1000.0,
         s.peak_rss_bytes
-            .map(|b| render::bytes(b))
+            .map(render::bytes)
             .unwrap_or_else(|| "?".into()),
         s.cpu_ms.unwrap_or(0) as f64 / 1000.0,
         if report.stopped_early { " (stopped early)" } else { "" }
@@ -249,6 +249,8 @@ fn print_job(report: &job::JobReport) {
 // -------------------------------------------------------------------------------------------
 // `classify`
 
+// One argument per flag of `kudu classify`.
+#[allow(clippy::too_many_arguments)]
 pub fn cmd_classify(
     cli: &Cli,
     day: Option<String>,
@@ -517,16 +519,16 @@ pub fn cmd_suggest(cli: &Cli, days: i64, json: bool) -> CliResult<()> {
 pub fn cmd_confirm(
     cli: &Cli,
     id: &str,
+    days: i64,
     name: Option<String>,
     mode: Option<String>,
     into: Option<String>,
 ) -> CliResult<()> {
     let mut a = access(cli)?;
-    let (list, _) = suggestions(cli, &mut a, SUGGEST_DAYS)?;
-    let s = list
-        .into_iter()
-        .find(|s| s.id == id)
-        .ok_or_else(|| format!("no suggestion {id} (see `{BIN} contexts suggest`)"))?;
+    let (list, _) = suggestions(cli, &mut a, days)?;
+    let s = list.into_iter().find(|s| s.id == id).ok_or_else(|| {
+        format!("no suggestion {id} in the last {days} days (see `{BIN} contexts suggest`)")
+    })?;
     let mode = match mode.as_deref() {
         Some("none") => None,
         Some(m) => Some(Mode::parse(m).ok_or_else(|| format!("unknown mode {m:?}"))?),
@@ -563,7 +565,7 @@ pub fn cmd_confirm(
     Ok(())
 }
 
-pub fn cmd_reject(cli: &Cli, what: &str) -> CliResult<()> {
+pub fn cmd_reject(cli: &Cli, what: &str, days: i64) -> CliResult<()> {
     let mut a = access(cli)?;
     let st = state(cli, &mut a)?;
     if st.contexts.iter().any(|c| c.name == what) {
@@ -574,11 +576,11 @@ pub fn cmd_reject(cli: &Cli, what: &str) -> CliResult<()> {
         );
         return Ok(());
     }
-    let (list, _) = suggestions(cli, &mut a, SUGGEST_DAYS)?;
+    let (list, _) = suggestions(cli, &mut a, days)?;
     let s = list
         .into_iter()
         .find(|s| s.id == what)
-        .ok_or_else(|| format!("no suggestion or context {what:?}"))?;
+        .ok_or_else(|| format!("no suggestion or context {what:?} in the last {days} days"))?;
     ctx(cli, &mut a, ContextsRequest::Reject { anchor: s.anchor })?;
     println!(
         "rejected {} ({}); it won't be suggested again",

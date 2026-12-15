@@ -45,7 +45,7 @@ fn a_scripted_label_run_stores_labels_and_eval_reads_them_back() {
     run(
         d,
         &[
-            "contexts", "confirm", id, "--name", "Day job", "--mode", "job",
+            "contexts", "confirm", id, "--days", "1000", "--name", "Day job", "--mode", "job",
         ],
     );
 
@@ -167,7 +167,16 @@ fn the_model_never_runs_on_a_battery_under_the_threshold() {
     std::fs::write(&model, b"not used by the stand-in").unwrap();
     run(d, &["ingest", "--persona", "multi-hat"]);
     let suggestions = json(d, &["contexts", "suggest", "--days", "1000", "--json"]);
-    run(d, &["contexts", "confirm", suggestions[0]["id"].as_str().unwrap()]);
+    run(
+        d,
+        &[
+            "contexts",
+            "confirm",
+            suggestions[0]["id"].as_str().unwrap(),
+            "--days",
+            "1000",
+        ],
+    );
     let classify = |power: &str| {
         let out = cmd(d, &["classify", "--day", DAY, "--json"])
             .env(kudu_brand::ENV_MODEL_BIN, &sidecar)
@@ -175,7 +184,11 @@ fn the_model_never_runs_on_a_battery_under_the_threshold() {
             .env(kudu_brand::env_var("TEST_POWER"), power)
             .output()
             .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         (
             String::from_utf8_lossy(&out.stderr).into_owned(),
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -190,6 +203,9 @@ fn the_model_never_runs_on_a_battery_under_the_threshold() {
     assert!(answers().contains(" 0 cached answers"), "{}", answers());
     let (said, stretches) = classify("battery:80");
     assert!(!said.contains("battery"), "{said}");
-    assert!(stretches.contains("\"cache\""), "the model's answers are used");
+    assert!(
+        stretches.contains("\"cache\""),
+        "the model's answers are used"
+    );
     assert!(!answers().contains(" 0 cached answers"), "{}", answers());
 }

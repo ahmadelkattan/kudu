@@ -700,8 +700,14 @@ fn cached_answers_keep_no_title() {
     store
         .put_answers(&[(item.key(), answer.clone())], "test")
         .unwrap();
-    assert_eq!(store.answers_for([&item]).unwrap().get(&item.key()), Some(&answer));
+    assert_eq!(
+        store.answers_for([&item]).unwrap().get(&item.key()),
+        Some(&answer)
+    );
     store.checkpoint().unwrap();
     let pages = decrypted_db(&path, &key);
-    assert!(!contains(&pages, "PLANTED-CACHE-TITLE"), "the cache holds the title");
+    assert!(
+        !contains(&pages, "PLANTED-CACHE-TITLE"),
+        "the cache holds the title"
+    );
 }
