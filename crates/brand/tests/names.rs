@@ -582,7 +582,10 @@ fn the_scanners_catch_names_and_let_identifiers_through() {
 
 #[test]
 fn the_extension_names_come_from_the_brand() {
-    let js = std::fs::read_to_string(root().join("extension/brand.js")).unwrap();
+    // A Windows checkout may turn the line endings into CRLF; the names are what's compared.
+    let js = std::fs::read_to_string(root().join("extension/brand.js"))
+        .unwrap()
+        .replace("\r\n", "\n");
     assert_eq!(
         js,
         kudu_brand::extension_brand_js(),
