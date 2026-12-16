@@ -204,8 +204,10 @@ fn pipe_acl(paths: &Paths) {
     for t in &trustees {
         assert!(*t == me || *t == "SY", "the pipe lets {t} in: {sddl}");
     }
+    // An elevated administrator's new objects are owned by the Administrators group (BA), whose
+    // members could take ownership anyway; anyone else's are their own.
     assert!(
-        sddl.starts_with(&format!("O:{me}")),
+        sddl.starts_with(&format!("O:{me}")) || sddl.starts_with("O:BA"),
         "owned by this user: {sddl}"
     );
 }
