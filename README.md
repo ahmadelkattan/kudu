@@ -167,12 +167,6 @@ are covered in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). The specs are in
 [docs/EVENTS.md](docs/EVENTS.md), [docs/METRICS.md](docs/METRICS.md) and
 [docs/CONTEXTS.md](docs/CONTEXTS.md).
 
-## How it was built
-
-I designed Kudu and built it in October 2026 in eight long, unattended Claude Code sessions:
-I1 to I5, a rename, and two follow-ups. Each session started from the last one's report and
-ended with its own: what it proved, what it assumed, the decisions it made and the budget
-numbers. They're all in [docs/sessions/](docs/sessions/).
 
 ## License
 
