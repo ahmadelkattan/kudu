@@ -2,7 +2,7 @@
 
 Every feature after I5 is organised by **context**: the parts of a person's life their work
 belongs to (a day job, a side project, a course, a client). The tool layer
-(`claude/KUDU_TOOL_LAYER.md`) also needs an **activity type** for each stretch of work. This page
+([the README](../README.md)) also needs an **activity type** for each stretch of work. This page
 is the spec for both: how stretches are formed, how contexts are proposed and confirmed, the
 rules and their precedence, the activity tables, the small local model and when it runs, the
 privacy rules, the label tool and the eval.

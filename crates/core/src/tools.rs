@@ -1,4 +1,4 @@
-//! The tool registry: Kudu's "tool layer" (`claude/KUDU_TOOL_LAYER.md`) rests on knowing which
+//! The tool registry: Kudu's "tool layer" (the README's "above all your tools") rests on knowing which
 //! known tool an app or a browser domain belongs to. The registry ships inside the binary as
 //! `tools.json` (`include_str!`), so it needs no network fetch; it carries its own `version` so
 //! it can be replaced by a newer file later without a code change.

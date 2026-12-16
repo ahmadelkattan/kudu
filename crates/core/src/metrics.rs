@@ -80,7 +80,7 @@ pub struct Metrics {
     pub preferred_for: Vec<PreferredFor>,
 }
 
-/// Time in one tool, for one context and one kind of work (claude/KUDU_TOOL_LAYER.md).
+/// Time in one tool, for one context and one kind of work: the "preferred for" table.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreferredFor {
     /// The registry's tool id, else the app id.
