@@ -990,6 +990,7 @@ mod tests {
         assert_eq!(s.pending(), 0);
     }
 
+    #[cfg(unix)]
     fn afk(ts: Ms, status: kudu_capture::AfkObs) -> Msg {
         Msg::Signal(Signal::Heartbeat(Heartbeat {
             bucket: BucketRef::new(BucketKind::Afk, "w", "h"),

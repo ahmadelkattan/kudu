@@ -74,6 +74,7 @@ fn the_sidecar_exits_after_every_job() {
     assert!(!alive(pid));
 }
 
+#[cfg(unix)]
 fn q() -> model::Query {
     model::Query {
         item: kudu_core::contexts::Item {

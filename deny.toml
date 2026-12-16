@@ -1,5 +1,5 @@
 # cargo-deny policy. Run: cargo deny check
-# Licences: MIT, Apache-2.0, BSD, ISC, Zlib or unmodified MPL only (the build plan, in claude/).
+# Licences: MIT, Apache-2.0, BSD, ISC, Zlib or unmodified MPL only.
 
 [graph]
 all-features = false
@@ -43,7 +43,17 @@ allow-wildcard-paths = true
 
 [advisories]
 # The RustSec database; fetched at check time.
-ignore = []
+ignore = [
+    # SQLite before 3.54 can return stale page-cache bytes when it opens a database with a crafted
+    # sibling -wal file. Even the newest SQLCipher bundles SQLite 3.53, so no upgrade fixes it yet.
+    # Kudu's store and its WAL live in a folder only the user can open (0700, or the user's own
+    # %APPDATA%), written only by the user's own daemon: a less trusted party can't plant a WAL.
+    # Revisit when sqlcipher-src bundles SQLite 3.54 or newer.
+    { id = "RUSTSEC-2026-0459", reason = "fix not in SQLCipher yet; the WAL is only ever the user's own" },
+    # chrono is unmaintained (no vulnerability). It reads the OS's UTC offset in one function
+    # (crates/daemon/src/zone.rs); moving that to jiff is noted for later.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; one call site" },
+]
 
 [sources]
 unknown-registry = "deny"

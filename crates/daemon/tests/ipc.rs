@@ -185,7 +185,14 @@ fn pipe_acl(paths: &Paths) {
     );
     let c = client(paths);
     let sddl = c.pipe_sddl().unwrap();
-    let me = kudu_daemon::win::user_sid().unwrap();
+    let sid = kudu_daemon::win::user_sid().unwrap();
+    // SDDL writes well-known accounts by their alias: the built-in Administrator (RID 500, the
+    // CI runner's account) is "LA", not its SID.
+    let me = if sid.starts_with("S-1-5-21-") && sid.ends_with("-500") {
+        "LA".to_string()
+    } else {
+        sid
+    };
     let dacl = sddl.split("D:").nth(1).expect("a DACL");
     assert!(dacl.starts_with('P'), "inheritance blocked: {sddl}");
     let trustees: Vec<&str> = dacl
