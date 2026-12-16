@@ -4,7 +4,7 @@ Kudu is a private, lightweight layer above all the apps and AI tools on your lap
 how you work across them (what you use, what for, and where each piece of work stopped) and
 keeps all of it on the laptop.
 
-> **Status: paused (since October 2026).** This is the engine, built over eight sessions and
+> **Status: paused (since October 2026).** This is the engine, 
 > tested on real machines. There's no installer or signed build yet, and the dashboard isn't
 > built. See [what works](#what-works-today) and [what doesn't](#not-built-yet).
 
