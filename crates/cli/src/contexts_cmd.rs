@@ -509,10 +509,16 @@ pub fn cmd_suggest(cli: &Cli, days: i64, json: bool) -> CliResult<()> {
         }
         println!();
     }
+    // An id is found again in the same window of days it was suggested from.
+    let window = if days == SUGGEST_DAYS {
+        String::new()
+    } else {
+        format!(" --days {days}")
+    };
     println!(
-        "Confirm one with `{BIN} contexts confirm ID [--name NAME] [--mode job|side_project|course|client]`,"
+        "Confirm one with `{BIN} contexts confirm ID{window} [--name NAME] [--mode job|side_project|course|client]`,"
     );
-    println!("add it to a context with `--into NAME`, or `{BIN} contexts reject ID`.");
+    println!("add it to a context with `--into NAME`, or `{BIN} contexts reject ID{window}`.");
     Ok(())
 }
 
